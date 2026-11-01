@@ -1,10 +1,10 @@
 # SISTEMA — Háblame PWA
 
-Última actualización: 2026-10-18
+Última actualización: 2026-11-01
 
 ## Qué hace la app
 
-Háblame es un compañero de conversación de inglés para el teléfono. El tutor habla solo inglés (variedad internacional); el español aparece debajo como subtítulo de significado. El usuario puede responder en voz o teclado, en español, inglés o mezclando los dos. La lógica pedagógica adapta el nivel (0–5) sin penalizar por tener subtítulos visibles.
+Háblame es un compañero de conversación de inglés para el teléfono. El tutor habla solo inglés (variedad internacional); el español aparece debajo como subtítulo de significado. El usuario puede responder en voz o teclado, en español, inglés o mezclando los dos. La lógica pedagógica adapta el nivel (0–5) sin penalizar por tener subtítulos visibles e integra **Repetición Espaciada Científica (FSRS-lite + SLA)** directamente dentro de la conversación.
 
 ## Stack técnico (según native-pwa)
 
@@ -58,6 +58,18 @@ Banner: Apagado / Escuchando / Respondiendo.
 
 Idempotencia ~3 s en mutaciones. Error claro al modelo si falla o es ambigua.
 
+### Repetición Espaciada Científica (FSRS-lite en `js/pedagogy.js`)
+
+Basada en la curva de olvido de ley de potencia (Wickelgren 1974 / FSRS) y principios de adquisición de segundas lenguas (SLA):
+
+- **Recuperabilidad continua $R(t, S)$**: `computeRetrievability(elapsedDays, stability)` calcula la probabilidad de recordar una palabra tras $t$ días según su estabilidad $S \in [0.5, 180]$ días:
+  $$R(t, S) = \left(1 + \frac{19}{81}\frac{t}{S}\right)^{-0.5}$$
+  Cuando $t = S$, $R = 0.90$ (umbral óptimo de dificultad deseable de Bjork).
+- **Guardia contra práctica masiva (Spacing vs. Massed Practice)**: repetir una palabra varias veces en la misma sesión actualiza su timestamp pero aplica ganancia mínima a $S$, evitando inflar artificialmente la etapa hasta que ocurra una recuperación espaciada real.
+- **Recuperación activa vs. asistida (Generation Effect)**: el uso independiente (`wasIndependent: true`) multiplica la ganancia de estabilidad $S$ y reduce la dificultad $D \in [1, 10]$; para alcanzar la etapa `Estable (3)` se exige al menos una producción independiente (`everIndependent: true`) y $S \ge 14$ días.
+- **Diversidad contextual (Transfer-Appropriate Processing)**: usar una palabra en una situación distinta (`situationId` en `contextsUsed`) otorga un bono del $+25\%$ de estabilidad.
+- **Rastreo determinista en vivo (`_autoCheckSrsInUserTurn`)**: además del tool `guardar_palabra`, al cerrarse el turno del usuario en `js/live.js` se verifica determinísticamente si produjo alguna palabra objetivo o pendiente de repaso, garantizando el avance de memoria y emitiendo el chip de recompensa (`+1 palabra` o `Memoria ↑`).
+
 ### Sesión y navegación
 
 - Cambiar de ruta **no** mata Live; al volver a Charla se redibuja el estado.
@@ -104,7 +116,7 @@ Base de datos: **IndexedDB** `hablame_v1` (un solo módulo `js/db.js`).
 
 1. Menú contextual desactivado salvo `.selectable`; sin drag de vínculos; scroll con `touch-action: pan-y` y `overscroll-behavior: contain`.
 2. Controles custom (pills, steppers); sin `<select>` nativo de Android.
-3. Service Worker **red-primero**; caché `hablame-v31` (`updateViaCache: 'none'`, reload al activar). Imports JS con `?v=` en cadena (gemini/live/db).
+3. Service Worker **red-primero**; caché `hablame-v35` (`updateViaCache: 'none'`, reload al activar). Imports JS con `?v=35` en cadena (gemini/live/db).
    - Cabecera: solo wordmark «Háblame» (sin icono).
    - Iconos PWA: `icons/icon-*.png` con `purpose: any`; `icons/icon-maskable-*.png` con `purpose: maskable` (pájaro al 52 % en zona segura). Apple: `icon-512` a sangre. Tras cambiar iconos hay que borrar el acceso directo e instalar de nuevo.
    - Marca: `assets/logo.png` (bienvenida); fuentes en `assets/brand/`.

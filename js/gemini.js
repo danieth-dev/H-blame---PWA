@@ -2,13 +2,20 @@
  * gemini.js — Llamadas directas a Gemini API desde el cliente.
  * Teléfono / free tier:
  *  - Ligero (subtítulos, explicar): Flash-Lite → Flash
- *  - Charla escrita: 3.5 Flash → 3.8 Flash
+ *  - Charla escrita / ayuda: 3.5 Flash → 3.8 Flash
  *  - Voz: gemini-3.8-live (live.js)
  * La clave se lee desde IDB (cifrada con crypto.subtle).
  */
-import { getSetting } from './db.js?v=31';
+import { getSetting, setSetting } from './db.js?v=38';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+/** Clave local opcional (nunca en el repo; soporta formatos AQ.* y AIza*). */
+export const DEFAULT_API_KEY = '';
+
+/** Limpia espacios o comillas accidentales al pegar claves AQ.* o AIza*. */
+export function normalizeApiKey(raw) {
+  return String(raw || '').trim().replace(/^["']+|["']+$/g, '').trim();
+}
 /** Traducción / glosa: rápido y barato en el free tier. */
 const MODELS_LIGHT = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash'];
 /** Turnos de teclado / ayuda: un poco más de calidad. */
@@ -26,9 +33,10 @@ async function deriveKey() {
 }
 
 export async function encryptApiKey(plaintext) {
+  const clean = normalizeApiKey(plaintext);
   const key  = await deriveKey();
   const iv   = crypto.getRandomValues(new Uint8Array(12));
-  const enc  = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plaintext));
+  const enc  = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(clean));
   const buf  = new Uint8Array(iv.length + enc.byteLength);
   buf.set(iv);
   buf.set(new Uint8Array(enc), iv.length);
@@ -42,18 +50,40 @@ export async function decryptApiKey(ciphertext) {
     const data = buf.slice(12);
     const key  = await deriveKey();
     const dec  = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
-    return new TextDecoder().decode(dec);
+    return normalizeApiKey(new TextDecoder().decode(dec));
   } catch {
     return null;
   }
 }
 
+/** Si existe una clave ya guardada en IDB o en localStorage local, asegura su cifrado. */
+export async function ensureDefaultApiKey() {
+  const cipher = await getSetting('apiKey');
+  const plain  = cipher ? await decryptApiKey(cipher) : null;
+  if (plain) return plain;
+  const fallbackKey = normalizeApiKey(
+    DEFAULT_API_KEY || (typeof localStorage !== 'undefined' ? localStorage.getItem('hablame_api_key_seed') : '')
+  );
+  if (fallbackKey) {
+    const enc = await encryptApiKey(fallbackKey);
+    await setSetting('apiKey', enc);
+    const perm = await getSetting('aiPermission');
+    if (!perm) await setSetting('aiPermission', 'granted');
+    return fallbackKey;
+  }
+  return null;
+}
+
 async function getApiKey() {
   const cipher = await getSetting('apiKey');
-  if (!cipher) throw new Error('NO_KEY');
-  const plain = await decryptApiKey(cipher);
-  if (!plain) throw new Error('NO_KEY');
-  return plain;
+  if (cipher) {
+    const plain = await decryptApiKey(cipher);
+    if (plain) return plain;
+  }
+  if (DEFAULT_API_KEY) {
+    return ensureDefaultApiKey();
+  }
+  throw new Error('NO_KEY');
 }
 
 /** Clave en claro solo para el servicio Live (WebSocket). No persistir. */
@@ -132,48 +162,208 @@ async function generateJsonLight(body, { attemptsPerModel = 2 } = {}) {
 const explainCache = new Map();
 
 const LOCAL_GLOSS = {
-  wonderful: 'Maravilloso o excelente; algo que causa admiración o alegría.',
-  hi: 'Saludo informal: «hola».',
-  hello: 'Saludo: «hola».',
-  like: 'Gustar o preferir; también «como» según el contexto.',
-  love: 'Amar o gustar mucho.',
-  free: 'Libre (tiempo libre) o gratis, según el contexto.',
-  time: 'Tiempo o momento.',
-  still: 'Todavía / aún.',
-  there: 'Ahí o allí; en preguntas puede ser parte de «there is/are».',
-  hear: 'Oír o escuchar.',
-  favorite: 'Favorito; el que más te gusta.',
-  favourite: 'Favorito (variante británica).',
-  hobbies: 'Pasatiempos o aficiones.',
-  pastimes: 'Pasatiempos.',
+  journey: {
+    phonetic: '/ˈdʒɜːrni/',
+    spanishPronunciation: 'YÉR-ni',
+    pos: 'sustantivo',
+    meaning: 'Un viaje, sobre todo largo o con significado. Se usa para el camino, no para el destino.',
+    example: 'The journey took three hours.',
+  },
+  music: {
+    phonetic: '/ˈmjuːzɪk/',
+    spanishPronunciation: 'MIÚ-sik',
+    pos: 'sustantivo',
+    meaning: 'Música; el arte de combinar sonidos y ritmos.',
+    example: 'I listen to music while working.',
+  },
+  book: {
+    phonetic: '/bʊk/',
+    spanishPronunciation: 'buk',
+    pos: 'sustantivo',
+    meaning: 'Libro; también como verbo significa reservar.',
+    example: 'I am reading a really good book.',
+  },
+  fun: {
+    phonetic: '/fʌn/',
+    spanishPronunciation: 'fan',
+    pos: 'sustantivo · adjetivo',
+    meaning: 'Diversión o algo entretenido que disfrutas hacer.',
+    example: 'I have fun with music.',
+  },
+  although: {
+    phonetic: '/ɔːlˈðoʊ/',
+    spanishPronunciation: 'ol-DÓU',
+    pos: 'conector',
+    meaning: 'Aunque / a pesar de que; enlaza un contraste entre dos ideas.',
+    example: 'I like it, although it is hard.',
+  },
+  dream: {
+    phonetic: '/driːm/',
+    spanishPronunciation: 'drim',
+    pos: 'sustantivo · verbo',
+    meaning: 'Sueño o meta importante que deseas alcanzar.',
+    example: 'I have a big dream.',
+  },
+  wonderful: {
+    phonetic: '/ˈwʌndərfəl/',
+    spanishPronunciation: 'UÁN-der-fol',
+    pos: 'adjetivo',
+    meaning: 'Maravilloso o excelente; algo que causa admiración o alegría.',
+    example: 'We had a wonderful evening.',
+  },
+  hi: {
+    phonetic: '/haɪ/',
+    spanishPronunciation: 'jái',
+    pos: 'interjección',
+    meaning: 'Saludo informal en inglés: «hola».',
+    example: 'Hi! How is your day going?',
+  },
+  hello: {
+    phonetic: '/həˈloʊ/',
+    spanishPronunciation: 'je-LÓU',
+    pos: 'interjección',
+    meaning: 'Saludo general en inglés: «hola».',
+    example: 'Hello, nice to meet you.',
+  },
+  like: {
+    phonetic: '/laɪk/',
+    spanishPronunciation: 'láik',
+    pos: 'verbo · preposición',
+    meaning: 'Gustar o preferir; también «como» según el contexto.',
+    example: 'I like coffee in the morning.',
+  },
+  love: {
+    phonetic: '/lʌv/',
+    spanishPronunciation: 'lav',
+    pos: 'verbo · sustantivo',
+    meaning: 'Amar o encantar mucho algo o alguien.',
+    example: 'I love traveling by train.',
+  },
+  free: {
+    phonetic: '/friː/',
+    spanishPronunciation: 'fri',
+    pos: 'adjetivo',
+    meaning: 'Libre (tiempo libre) o gratis, según el contexto.',
+    example: 'What do you do in your free time?',
+  },
+  time: {
+    phonetic: '/taɪm/',
+    spanishPronunciation: 'táim',
+    pos: 'sustantivo',
+    meaning: 'Tiempo, hora o momento.',
+    example: 'Take your time.',
+  },
+  relax: {
+    phonetic: '/rɪˈlæks/',
+    spanishPronunciation: 'ri-LÁKS',
+    pos: 'verbo',
+    meaning: 'Relajarse o descansar después de una actividad.',
+    example: 'I read a book to relax at night.',
+  },
+  favorite: {
+    phonetic: '/ˈfeɪvərɪt/',
+    spanishPronunciation: 'FÉI-vrit',
+    pos: 'adjetivo · sustantivo',
+    meaning: 'Favorito; el que más te gusta.',
+    example: 'What is your favorite song?',
+  },
+  favourite: {
+    phonetic: '/ˈfeɪvərɪt/',
+    spanishPronunciation: 'FÉI-vrit',
+    pos: 'adjetivo · sustantivo',
+    meaning: 'Favorito (ortografía británica).',
+    example: 'Tea is my favourite drink.',
+  },
+  hobbies: {
+    phonetic: '/ˈhɒbiz/',
+    spanishPronunciation: 'JÓ-bis',
+    pos: 'sustantivo',
+    meaning: 'Pasatiempos o aficiones que haces en tu tiempo libre.',
+    example: 'Cooking is one of my hobbies.',
+  },
 };
+
+export function getLocalPhonetics(lemma) {
+  const key = String(lemma || '').trim().toLowerCase();
+  const entry = LOCAL_GLOSS[key];
+  return {
+    phonetic: entry?.phonetic || '',
+    spanishPronunciation: entry?.spanishPronunciation || '',
+  };
+}
 
 function localExplain(word, sentence) {
   const w = String(word || '').trim();
   const key = w.toLowerCase();
-  const gloss = LOCAL_GLOSS[key];
+  const entry = LOCAL_GLOSS[key];
   const snip = String(sentence || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  const contextualExplanation = gloss
-    ? `${gloss}${snip ? ` En la frase: «${snip}».` : ''}`
-    : `«${w}» es una palabra en inglés${snip ? ` (en: «${snip}»)` : ''}. No pude consultar el modelo ahora; toca Reintentar o usa la bocina para oírla.`;
+  const contextualExplanation = entry
+    ? entry.meaning
+    : `«${w}» es una palabra en inglés${snip ? ` usada en «${snip}»` : ''}. Toca Reintentar o usa la bocina dorada para oír su pronunciación.`;
   return {
     word: w,
     lemma: key,
+    phonetic: entry?.phonetic || `/${key}/`,
+    spanishPronunciation: entry?.spanishPronunciation || '',
+    partOfSpeech: entry?.pos || 'palabra en inglés',
     contextualExplanation,
     glossEnglish: '',
-    exampleUsage: '',
-    offline: true,
+    exampleUsage: entry?.example || snip || `Let's use "${w}" in a short sentence.`,
+    offline: !entry,
   };
+}
+
+/** Genera 3 arranques de frase rápidos según la última pregunta del tutor. */
+export function deriveQuickStarters(lastTutorSpeech = '') {
+  const q = String(lastTutorSpeech || '').toLowerCase();
+  if (/relax|after a long day|free time|evening|usually/.test(q)) {
+    return ['I usually…', 'After work, I…', 'I like to…'];
+  }
+  if (/weekend|yesterday|last|did you|went|enjoyed|journey|trip/.test(q)) {
+    return ['Last weekend, I…', 'I went to…', 'I really enjoyed…'];
+  }
+  if (/music|listen|song|book|movie|watch|read/.test(q)) {
+    return ['I love listening to…', 'My favorite is…', 'I usually prefer…'];
+  }
+  if (/coffee|drink|eat|food|order|buy|shop/.test(q)) {
+    return ['I would like…', 'I usually have…', 'Could I get…'];
+  }
+  if (/why|think|opinion|feel|because/.test(q)) {
+    return ['I think that…', 'For me, it is…', 'Because I feel…'];
+  }
+  return ['I usually…', 'I think…', 'I like to…'];
 }
 
 /* ── Prompts ──────────────────────────────────────────────────────── */
 
-function buildSystemPrompt({ situation = '', interests = '', nextGoal = '', vocabularyDue = [] }) {
+export function buildSystemPrompt({
+  situation = '',
+  interests = '',
+  nextGoal = '',
+  vocabularyDue = [],
+  practiceWords = [],
+  currentLevel = 0,
+  levelFocus = '',
+  pacingNote = '',
+  rememberedFacts = [],
+}) {
   const notes = [];
-  if (situation.trim())     notes.push(`Situation on offer: ${situation.trim()}`);
-  if (interests.trim())     notes.push(`Things they like: ${interests.trim().slice(0, 500)}`);
-  if (nextGoal.trim())      notes.push(`A private next step, optional: ${nextGoal.trim()}`);
-  if (vocabularyDue.length) notes.push(`English words worth another use, only if they fit: ${vocabularyDue.slice(0, 5).join(', ')}`);
+  if (situation.trim()) notes.push(`Situation on offer: ${situation.trim()}`);
+  if (interests.trim()) notes.push(`Things they like: ${interests.trim().slice(0, 500)}`);
+  if (Number.isInteger(currentLevel)) {
+    notes.push(`Learner current level (0-5): ${currentLevel}${levelFocus ? ` — focus on: ${levelFocus}` : ''}`);
+  }
+  if (pacingNote.trim()) notes.push(pacingNote.trim());
+  if (nextGoal.trim()) notes.push(`A private next step, optional: ${nextGoal.trim()}`);
+  if (practiceWords.length) {
+    notes.push(`Priority English words the learner just asked to practice in this chat: ${practiceWords.slice(0, 5).join(', ')}`);
+  }
+  if (vocabularyDue.length) {
+    notes.push(`English words worth another use, only if they fit: ${vocabularyDue.slice(0, 5).join(', ')}`);
+  }
+  if (Array.isArray(rememberedFacts) && rememberedFacts.length) {
+    notes.push(`Known facts about the learner: ${rememberedFacts.slice(-5).join('; ')}`);
+  }
   return `You are Háblame. Every word you speak is English. Never speak Spanish, even one word, even if the person does.
 One or two short sentences and one question, then stop and wait.
 After the opening turn, do not greet again. Continue from what they just said.
@@ -251,8 +441,8 @@ export async function apiInitConversation({ situation = '', interests = '', next
  * Devuelve { tutorSpeech, subtitleTranslation, assessment }
  */
 export async function apiSendTurn({
-  situation = '', interests = '', nextGoal = '', vocabularyDue = [],
-  history = [], lastUserTurn, currentLevel = 0, pacing = 'suave', pacingInstruction = '',
+  situation = '', interests = '', nextGoal = '', vocabularyDue = [], practiceWords = [],
+  history = [], lastUserTurn, currentLevel = 0, levelFocus = '', rememberedFacts = [], pacingInstruction = '',
 }) {
   const contentsArr = history.map((t) => ({
     role: t.speaker === 'tutor' ? 'model' : 'user',
@@ -270,7 +460,14 @@ Also return tutorSpeech in English and subtitleTranslation in Spanish.` }],
   });
 
   const body = {
-    systemInstruction: { parts: [{ text: buildSystemPrompt({ situation, interests, nextGoal, vocabularyDue }) }] },
+    systemInstruction: {
+      parts: [{
+        text: buildSystemPrompt({
+          situation, interests, nextGoal, vocabularyDue, practiceWords,
+          currentLevel, levelFocus, pacingNote: pacingInstruction, rememberedFacts,
+        }),
+      }],
+    },
     contents: contentsArr,
     generationConfig: { responseMimeType: 'application/json', responseSchema: {
       type: 'OBJECT',
@@ -283,28 +480,62 @@ Also return tutorSpeech in English and subtitleTranslation in Spanish.` }],
     }},
   };
   const text = await generateWithFallback(body);
-  return JSON.parse(text || '{}');
+  return parseJsonLoose(text);
 }
 
 /**
- * Solicita "una ayuda" (reformulación simple).
- * Devuelve { tutorSpeech, subtitleTranslation }
+ * Solicita "una ayuda" (reformulación más simple + 3 arranques de frase).
+ * Devuelve { tutorSpeech, subtitleTranslation, starters }
  */
 export async function apiRequestHelp({ lastTutorSpeech = '' } = {}) {
+  const fallbackStarters = deriveQuickStarters(lastTutorSpeech);
   const body = {
-    systemInstruction: { parts: [{ text: 'Speak only English.' }] },
-    contents: [{ role: 'user', parts: [{ text: `Last thing you said: "${lastTutorSpeech}". Say the last idea again in simpler English, plus one concrete example. Then wait. Do not read this note aloud. Also give subtitleTranslation in Spanish.` }] }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: {
-      type: 'OBJECT',
-      properties: { tutorSpeech: { type: 'STRING' }, subtitleTranslation: { type: 'STRING' } },
-      required: ['tutorSpeech','subtitleTranslation'],
-    }},
+    systemInstruction: {
+      parts: [{
+        text: 'Help an English learner understand the tutor question and start their reply. Return JSON only.',
+      }],
+    },
+    contents: [{
+      role: 'user',
+      parts: [{
+        text: `Last tutor line: "${lastTutorSpeech || 'What do you usually do to relax after a long day?'}".
+1) Rewrite that question in simpler, shorter English as tutorSpeech (e.g. "What do you do to relax?").
+2) Give its natural Spanish meaning in subtitleTranslation.
+3) Give exactly 3 short English sentence starters with an ellipsis (e.g. ["I usually…", "After work, I…", "I like to…"]) in starters.`,
+      }],
+    }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          tutorSpeech:         { type: 'STRING' },
+          subtitleTranslation: { type: 'STRING' },
+          starters:            { type: 'ARRAY', items: { type: 'STRING' } },
+        },
+        required: ['tutorSpeech', 'subtitleTranslation', 'starters'],
+      },
+    },
   };
   try {
-    const text = await generateWithFallback(body);
-    return JSON.parse(text || '{}');
+    const raw = await generateJsonLight(body, { attemptsPerModel: 1 });
+    const parsed = parseJsonLoose(raw);
+    const starters = Array.isArray(parsed.starters) && parsed.starters.length >= 2
+      ? parsed.starters.slice(0, 3)
+      : fallbackStarters;
+    return {
+      tutorSpeech: String(parsed.tutorSpeech || 'What do you do to relax?').trim(),
+      subtitleTranslation: String(parsed.subtitleTranslation || '').trim(),
+      starters,
+    };
   } catch {
-    return { tutorSpeech: 'Here is the same idea, smaller. For example: I would like a coffee. Your turn.', subtitleTranslation: '' };
+    return {
+      tutorSpeech: lastTutorSpeech
+        ? 'Can you tell me in a few simple words?'
+        : 'What do you do to relax?',
+      subtitleTranslation: '¿Me lo cuentas con unas pocas palabras sencillas?',
+      starters: fallbackStarters,
+    };
   }
 }
 
@@ -359,13 +590,13 @@ export async function apiExplainWord({ word, sentence, force = false } = {}) {
   const body = {
     systemInstruction: {
       parts: [{
-        text: 'Explain one English word in its sentence for a Spanish-speaking learner. Return JSON only. contextualExplanation must be Spanish, 2 or 3 short sentences.',
+        text: 'Explain one English word in its sentence for a Spanish-speaking learner. Return JSON only. contextualExplanation must be Spanish, 1 or 2 clear sentences. phonetic must be IPA between slashes (e.g. /ˈdʒɜːrni/). spanishPronunciation must be an intuitive Spanish phonetic approximation with the stressed syllable capitalized (e.g. "YÉR-ni", "ol-DÓU", "fan"). partOfSpeech must be in Spanish (e.g. sustantivo, verbo, adjetivo, adverbio, conector). exampleUsage must be one short natural English sentence.',
       }],
     },
     contents: [{
       role: 'user',
       parts: [{
-        text: `The learner tapped "${w}" in: "${sent}". Explain that word in Spanish in context. Do not add it to a vocabulary list.`,
+        text: `The learner tapped "${w}" in: "${sent}". Explain that word in Spanish in context.`,
       }],
     }],
     generationConfig: {
@@ -375,11 +606,14 @@ export async function apiExplainWord({ word, sentence, force = false } = {}) {
         properties: {
           word:                  { type: 'STRING' },
           lemma:                 { type: 'STRING' },
+          phonetic:              { type: 'STRING' },
+          spanishPronunciation:  { type: 'STRING' },
+          partOfSpeech:          { type: 'STRING' },
           contextualExplanation: { type: 'STRING' },
           glossEnglish:          { type: 'STRING' },
           exampleUsage:          { type: 'STRING' },
         },
-        required: ['contextualExplanation'],
+        required: ['contextualExplanation', 'phonetic', 'spanishPronunciation', 'partOfSpeech', 'exampleUsage'],
       },
     },
   };
@@ -391,12 +625,16 @@ export async function apiExplainWord({ word, sentence, force = false } = {}) {
       parsed.contextualExplanation || parsed.explanation || parsed.meaning || ''
     ).trim();
     if (!contextualExplanation) throw new Error('EMPTY_EXPLANATION');
+    const localFallback = localExplain(w, sent);
     const result = {
       word: String(parsed.word || w).trim() || w,
-      lemma: String(parsed.lemma || w).trim() || w,
+      lemma: String(parsed.lemma || w).trim().toLowerCase() || w.toLowerCase(),
+      phonetic: String(parsed.phonetic || localFallback.phonetic).trim(),
+      spanishPronunciation: String(parsed.spanishPronunciation || localFallback.spanishPronunciation || '').trim(),
+      partOfSpeech: String(parsed.partOfSpeech || localFallback.partOfSpeech).trim().toLowerCase(),
       contextualExplanation,
       glossEnglish: String(parsed.glossEnglish || '').trim(),
-      exampleUsage: String(parsed.exampleUsage || '').trim(),
+      exampleUsage: String(parsed.exampleUsage || localFallback.exampleUsage).trim(),
       offline: false,
     };
     explainCache.set(cacheKey, result);

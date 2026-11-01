@@ -2,7 +2,7 @@
  * theme.js — Estilos visuales Crema / Tinta
  * Persistencia: IndexedDB (fuente) + localStorage (arranque sin FOUC)
  */
-import { getSetting, setSetting } from './db.js?v=31';
+import { getSetting, setSetting } from './db.js?v=38';
 
 export const THEME_CREMA = 'crema';
 export const THEME_TINTA = 'tinta';
@@ -15,7 +15,7 @@ const THEME_META = {
 const LS_KEY = 'hablame_theme';
 
 export function normalizeTheme(id) {
-  return id === THEME_TINTA ? THEME_TINTA : THEME_CREMA;
+  return id === THEME_CREMA ? THEME_CREMA : THEME_TINTA;
 }
 
 /** Aplica el tema al documento (inmediato). */
@@ -42,7 +42,7 @@ export async function loadAndApplyTheme() {
       stored = localStorage.getItem(LS_KEY);
     } catch (_) {}
   }
-  return applyTheme(stored);
+  return applyTheme(stored || THEME_TINTA);
 }
 
 /** Guarda y aplica. */

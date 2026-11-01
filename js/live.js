@@ -1,20 +1,22 @@
 /**
  * live.js — Servicio Gemini Live (singleton)
  * Posee WebSocket, micrófono, reproducción PCM y tool-calling.
- * La vista solo escucha eventos: started/stopped/listening/speaking/transcript/subtitle/error/tool
+ * La vista solo escucha eventos: started/stopped/listening/speaking/thinking/idleTick/transcript/needSubtitle/error/tool/situation
  *
  * Modelo: models/gemini-3.8-live — voz Aoede — PCM16 24 kHz salida
  * No enviar thinkingConfig. En UI solo outputTranscription.text (nunca part.text).
  */
-import { getSetting, setSetting, getProfile, putProfile, getAllVocabulary, putVocabBatch } from './db.js?v=31';
-import { getDecryptedApiKey } from './gemini.js?v=31';
+import { getSetting, setSetting, getProfile, putProfile, getAllVocabulary, putVocabBatch } from './db.js?v=38';
+import { getDecryptedApiKey } from './gemini.js?v=38';
 import {
   getDefaultProfile,
   applyProfileTurn,
   applyVocabularyUsage,
   getOverdueVocabulary,
-} from './pedagogy.js?v=31';
-import { advanceIdle } from './learning.js?v=31';
+  detectUsedVocabularyInTurn,
+  LEVEL_DESCRIPTIONS,
+} from './pedagogy.js?v=38';
+import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=38';
 
 const LANG = 'en';
 const MODEL = 'models/gemini-3.8-live';
@@ -130,13 +132,34 @@ const TOOL_DECLARATIONS = [
   },
 ];
 
-function buildSystemPrompt({ situation = '', interests = '', nextGoal = '', vocabularyDue = [], historyHint = '' }) {
+function buildSystemPrompt({
+  situation = '',
+  interests = '',
+  nextGoal = '',
+  vocabularyDue = [],
+  practiceWords = [],
+  currentLevel = 0,
+  levelFocus = '',
+  pacingNote = '',
+  rememberedFacts = [],
+  historyHint = '',
+}) {
   const notes = [];
   if (situation.trim()) notes.push(`Situation on offer: ${situation.trim()}`);
   if (interests.trim()) notes.push(`Things they like: ${interests.trim().slice(0, 500)}`);
+  if (Number.isInteger(currentLevel)) {
+    notes.push(`Learner current level (0-5): ${currentLevel}${levelFocus ? ` — focus on: ${levelFocus}` : ''}`);
+  }
+  if (pacingNote.trim()) notes.push(pacingNote.trim());
   if (nextGoal.trim()) notes.push(`A private next step, optional: ${nextGoal.trim()}`);
+  if (practiceWords.length) {
+    notes.push(`Priority English words the learner asked to practice right now: ${practiceWords.slice(0, 5).join(', ')}`);
+  }
   if (vocabularyDue.length) {
     notes.push(`English words worth another use, only if they fit: ${vocabularyDue.slice(0, 5).join(', ')}`);
+  }
+  if (Array.isArray(rememberedFacts) && rememberedFacts.length) {
+    notes.push(`Known facts about the learner: ${rememberedFacts.slice(-5).join('; ')}`);
   }
   return `You are Háblame, a warm Venezuelan turpial companion for spoken English practice.
 Every word you speak is English. Never speak Spanish, even one word, even if the person does.
@@ -207,6 +230,7 @@ class LiveService extends EventTarget {
     this._active = false;
     this._speaking = false;
     this._listening = false;
+    this._thinking = false;
     this._micStream = null;
     this._micCtx = null;
     this._micNode = null;
@@ -217,6 +241,7 @@ class LiveService extends EventTarget {
     this._idleClock = { idleMs: 0, reminded: false };
     this._idleTimer = null;
     this._minuteTimer = null;
+    this._voiceThinkTimer = null;
     this._lastTickAt = null;
     this._outputBuf = '';
     this._inputBuf = '';
@@ -230,6 +255,7 @@ class LiveService extends EventTarget {
       history: [],
       profile: null,
       vocabList: [],
+      practiceWords: [],
       minuteLimit: 10,
       meaningVisible: true,
     };
@@ -251,7 +277,7 @@ class LiveService extends EventTarget {
     return this._starting;
   }
 
-  /** Sesión Live sin micrófono (p. ej. escribir o pronunciar). */
+  /** Sesión Live sin micrófono (p. ej. escribir). */
   get textOnly() {
     return !!this._skipMic;
   }
@@ -262,6 +288,10 @@ class LiveService extends EventTarget {
 
   get listening() {
     return this._listening;
+  }
+
+  get thinking() {
+    return this._thinking;
   }
 
   get situation() {
@@ -321,11 +351,18 @@ class LiveService extends EventTarget {
         this._startIdle();
       }
 
-      // Saludo inicial si no hay historial (salvo skipGreeting / texto sin mic)
+      // Saludo inicial o práctica de palabras
+      const practiceWords = this._session.practiceWords || [];
       if (options.skipGreeting || this._skipMic) {
         if (this._session.history.length && !this._historyInjected) {
           this._injectHistoryOnce({ silent: !!this._skipMic });
         }
+      } else if (practiceWords.length && (!this._session.history.length || options.forceGreeting)) {
+        const listStr = practiceWords.slice(0, 3).join(', ');
+        this.sendText(
+          `Say a brief warm greeting in English and ask one short question that naturally invites the learner to use one of these words: ${listStr}. Do not mention tools or instructions.`,
+          true
+        );
       } else if (!this._session.history.length || options.forceGreeting) {
         this.sendText(
           'Say "Hi!" and ask one short question. Then stop. Speak only that greeting. Do not mention tools or instructions.',
@@ -347,6 +384,7 @@ class LiveService extends EventTarget {
     this._closeRequested = true;
     clearInterval(this._idleTimer);
     clearTimeout(this._minuteTimer);
+    clearTimeout(this._voiceThinkTimer);
     this._idleTimer = null;
     this._minuteTimer = null;
 
@@ -370,6 +408,8 @@ class LiveService extends EventTarget {
     const trimmed = String(text || '').trim();
     if (!trimmed) return false;
     this._resetIdle();
+    this._thinking = true;
+    this._emit('thinking', { active: true });
     this._ws.send(
       JSON.stringify({
         clientContent: {
@@ -387,12 +427,26 @@ class LiveService extends EventTarget {
     return this.sendText(text, turnComplete);
   }
 
+  /** Pide al tutor que invite a practicar una o varias palabras en el próximo turno. */
+  async requestPracticeWords(words) {
+    const list = (Array.isArray(words) ? words : [words]).map((w) => String(w || '').trim()).filter(Boolean);
+    if (!list.length) return false;
+    this._session.practiceWords = list;
+    if (this.ready) {
+      return this.sendText(
+        `Private note — do not read aloud: In your very next short English question, naturally invite the learner to use ${list.length === 1 ? `the word "${list[0]}"` : `one of these words: ${list.join(', ')}`}. Keep it to one or two short sentences and one question.`,
+        true
+      );
+    }
+    return false;
+  }
+
   /**
    * Pronuncia una palabra con Aoede en una conexión Live aparte
    * (no usa ni altera la sesión de charla).
    */
   async speakOnce(word) {
-    const { pronounceWithLive } = await import('./live-pronounce.js?v=31');
+    const { pronounceWithLive } = await import('./live-pronounce.js?v=38');
     return pronounceWithLive(word);
   }
 
@@ -418,6 +472,7 @@ class LiveService extends EventTarget {
     if (options.situation != null) this._session.situation = options.situation;
     if (options.situationTitle != null) this._session.situationTitle = options.situationTitle;
     if (Array.isArray(options.history)) this._session.history = options.history;
+    if (Array.isArray(options.practiceWords)) this._session.practiceWords = options.practiceWords;
     this._historyInjected = false;
   }
 
@@ -435,6 +490,11 @@ class LiveService extends EventTarget {
 
       ws.onopen = () => {
         const overdue = getOverdueVocabulary(this._session.vocabList, 5).map((v) => v.lemma);
+        const prof = this._session.profile || getDefaultProfile(LANG);
+        const currentLevel = Number.isInteger(prof.currentLevel) ? prof.currentLevel : 0;
+        const levelFocus = LEVEL_DESCRIPTIONS[currentLevel]?.focus || '';
+        const pacingNote = pacingInstruction(prof.pacing || 'suave');
+
         const setup = {
           setup: {
             model: MODEL,
@@ -452,8 +512,13 @@ class LiveService extends EventTarget {
                   text: buildSystemPrompt({
                     situation: this._session.situation,
                     interests: this._session.interests,
-                    nextGoal: this._session.profile?.nextTeachingGoal ?? '',
+                    nextGoal: prof.nextTeachingGoal ?? '',
                     vocabularyDue: overdue,
+                    practiceWords: this._session.practiceWords || [],
+                    currentLevel,
+                    levelFocus,
+                    pacingNote,
+                    rememberedFacts: prof.rememberedFacts || [],
                   }),
                 },
               ],
@@ -504,6 +569,11 @@ class LiveService extends EventTarget {
         if (sc.modelTurn?.parts) {
           for (const part of sc.modelTurn.parts) {
             if (part.inlineData?.data) {
+              clearTimeout(this._voiceThinkTimer);
+              if (this._thinking) {
+                this._thinking = false;
+                this._emit('thinking', { active: false });
+              }
               this._speaking = true;
               this._listening = false;
               this._emit('speaking', { active: true });
@@ -514,13 +584,18 @@ class LiveService extends EventTarget {
         }
 
         if (sc.outputTranscription?.text && !this._ephemeralSpeak) {
+          clearTimeout(this._voiceThinkTimer);
+          if (this._thinking) {
+            this._thinking = false;
+            this._emit('thinking', { active: false });
+          }
           if (!this._tutorTurnId) this._tutorTurnId = `live_t_${Date.now()}`;
           this._outputBuf += sc.outputTranscription.text;
           this._emit('transcript', {
             role: 'tutor',
             text: sc.outputTranscription.text,
             partial: !sc.turnComplete,
-            full: this._outputBuf,
+            full: this._outputBuf.trim(),
             turnId: this._tutorTurnId,
           });
         } else if (sc.outputTranscription?.text && this._ephemeralSpeak) {
@@ -534,25 +609,34 @@ class LiveService extends EventTarget {
             role: 'user',
             text: sc.inputTranscription.text,
             partial: true,
-            full: this._inputBuf,
+            full: this._inputBuf.trim(),
             turnId: this._userTurnId,
           });
           this._resetIdle();
+          clearTimeout(this._voiceThinkTimer);
+          this._voiceThinkTimer = setTimeout(() => {
+            if (this._active && !this._speaking && this._inputBuf.trim()) {
+              this._thinking = true;
+              this._emit('thinking', { active: true });
+            }
+          }, 700);
         }
 
         if (sc.interrupted) {
           this._flushPlayback();
           this._speaking = false;
+          this._thinking = false;
           this._listening = this._active && !this._skipMic;
+          this._emit('thinking', { active: false });
           this._emit('speaking', { active: false });
           if (this._listening) this._emit('listening', { active: true });
         }
 
-        // generationComplete: deja de “hablar” en UI, pero el turno se cierra solo en turnComplete
-        // (si finalizamos en ambos, la vista duplica burbujas).
         if (sc.generationComplete && !sc.turnComplete) {
           this._speaking = false;
+          this._thinking = false;
           this._listening = this._active && !this._skipMic;
+          this._emit('thinking', { active: false });
           this._emit('speaking', { active: false });
           if (this._listening) this._emit('listening', { active: true });
         }
@@ -577,6 +661,7 @@ class LiveService extends EventTarget {
               text: userText,
               timestamp: Date.now(),
             });
+            this._autoCheckSrsInUserTurn(userText).catch(() => {});
           }
           if (!ephemeral && tutorText) {
             const turnId = this._tutorTurnId || `live_t_${Date.now()}`;
@@ -588,12 +673,17 @@ class LiveService extends EventTarget {
               final: true,
               turnId,
             });
-            this._session.history.push({
-              id: turnId,
-              speaker: 'tutor',
-              text: tutorText,
-              timestamp: Date.now(),
-            });
+            const existingIdx = this._session.history.findIndex((h) => h.id === turnId);
+            if (existingIdx >= 0) {
+              this._session.history[existingIdx].text = tutorText;
+            } else {
+              this._session.history.push({
+                id: turnId,
+                speaker: 'tutor',
+                text: tutorText,
+                timestamp: Date.now(),
+              });
+            }
             this._emit('needSubtitle', { text: tutorText, turnId });
             try {
               const voiceMs = (await getSetting('voiceMs')) ?? 0;
@@ -605,8 +695,10 @@ class LiveService extends EventTarget {
           this._tutorTurnId = null;
           this._userTurnId = null;
           this._speaking = false;
+          this._thinking = false;
           if (ephemeral) this._ephemeralSpeak = false;
           this._listening = this._active && !this._skipMic;
+          this._emit('thinking', { active: false });
           this._emit('speaking', { active: false });
           if (this._listening) this._emit('listening', { active: true });
           if (!this._skipMic) this._resetIdle();
@@ -631,6 +723,7 @@ class LiveService extends EventTarget {
           this._active = false;
           this._listening = false;
           this._speaking = false;
+          this._thinking = false;
           this._emit('stopped', { reason: 'disconnect' });
           this._emit('error', {
             code: 'DISCONNECT',
@@ -649,9 +742,13 @@ class LiveService extends EventTarget {
       .slice(-16)
       .map((t) => `${t.speaker === 'tutor' ? 'Háblame' : 'Learner'}: ${t.text}`)
       .join('\n');
+    const practice = this._session.practiceWords || [];
+    const practiceHint = practice.length
+      ? ` Also naturally invite the learner to use one of these words: ${practice.slice(0, 3).join(', ')}.`
+      : '';
     const tail = silent
       ? 'Wait for the learner. Do not speak until they send a message. Do not greet again.'
-      : 'Continue from here with one short English question. Do not greet again if you already greeted.';
+      : `Continue from here with one short English question. Do not greet again if you already greeted.${practiceHint}`;
     this.sendText(`Private context only — do not read aloud. Recent chat:\n${lines}\n${tail}`, true);
     this._historyInjected = true;
   }
@@ -708,7 +805,6 @@ class LiveService extends EventTarget {
         })
       );
     };
-    // ScriptProcessor solo dispara si está conectado al grafo; gain 0 evita eco del mic.
     const mute = this._micCtx.createGain();
     mute.gain.value = 0;
     this._micSource.connect(this._micNode);
@@ -831,24 +927,99 @@ class LiveService extends EventTarget {
     const form = String(args.form || '').trim();
     const quote = String(args.quote || '').trim();
     const meaning = String(args.meaning || '').trim();
-    const kind = String(args.kind || '').trim();
+    const rawKind = String(args.kind || '').trim();
     if (!lemma || !form || !quote || !meaning) {
       return { ok: false, error: 'Missing lemma, form, quote, or meaning' };
     }
-    if (!['independent', 'assisted', 'understanding', 'lapse'].includes(kind)) {
+    if (!['independent', 'assisted', 'understanding', 'lapse'].includes(rawKind)) {
       return { ok: false, error: 'Invalid kind' };
     }
+
+    // Construir contexto de turnos recientes para acceptWords
+    const now = Date.now();
+    const lastUserTurns = this._session.history
+      .filter((t) => t.speaker === 'user')
+      .slice(-3)
+      .map((t) => t.text)
+      .join(' ');
+    const userTextForCheck = [lastUserTurns, this._inputBuf, quote].filter(Boolean).join(' ');
+    const tutorLines = this._session.history
+      .filter((t) => t.speaker === 'tutor')
+      .slice(-5)
+      .map((t) => ({ text: t.text, at: t.timestamp || now - 10000 }));
+
+    const validated = acceptWords({
+      userText: userTextForCheck,
+      words: [{ lemma, form, quote, meaning, confidence: 0.95, language: LANG, kind: rawKind }],
+      meaningVisible: this._session.meaningVisible,
+      typed: this._skipMic,
+      userAt: now,
+      tutorLines,
+      languageId: LANG,
+    });
+
+    const finalWord = validated[0] || {
+      lemma,
+      form,
+      quote,
+      meaning,
+      kind: this._session.meaningVisible || this._skipMic ? 'assisted' : rawKind,
+    };
+
+    const existedBefore = this._session.vocabList.some(
+      (v) => String(v.lemma || '').trim().toLowerCase() === finalWord.lemma.toLowerCase()
+    );
     const situation_ = this._session.situationTitle || 'general';
     this._session.vocabList = applyVocabularyUsage(
       LANG,
       this._session.vocabList,
-      { lemma, heardForm: form, quote, meaning },
-      kind === 'independent',
+      { lemma: finalWord.lemma, heardForm: finalWord.form, quote: finalWord.quote, meaning: finalWord.meaning },
+      finalWord.kind === 'independent',
       situation_,
-      kind === 'lapse'
+      finalWord.kind === 'lapse'
     );
     await putVocabBatch(this._session.vocabList);
-    return { ok: true, lemma };
+    const savedPiece = this._session.vocabList.find(
+      (v) => String(v.lemma || '').trim().toLowerCase() === finalWord.lemma.toLowerCase()
+    );
+    return {
+      ok: true,
+      lemma: finalWord.lemma,
+      kind: finalWord.kind,
+      stage: savedPiece?.stage ?? 0,
+      stability: savedPiece?.stability ?? 1,
+      review: existedBefore,
+    };
+  }
+
+  /**
+   * Respaldo determinístico de SRS: si el usuario dijo en su turno una palabra de `practiceWords`
+   * o de su vocabulario y el modelo Live no invocó `guardar_palabra`, actualiza la memoria SRS.
+   */
+  async _autoCheckSrsInUserTurn(userText) {
+    const matches = detectUsedVocabularyInTurn(
+      userText,
+      this._session.vocabList,
+      this._session.practiceWords
+    );
+    if (!matches.length) return;
+    for (const m of matches) {
+      // Evitar duplicar si el modelo ya llamó a guardar_palabra para este lema hace <6s
+      const alreadySavedRecently = [...this._recentTools.entries()].some(
+        ([k, v]) => k.startsWith('guardar_palabra:') && k.toLowerCase().includes(m.lemma) && Date.now() - v.at < 6000
+      );
+      if (alreadySavedRecently) continue;
+      const res = await this._toolGuardarPalabra({
+        lemma: m.lemma,
+        form: m.form,
+        quote: m.quote,
+        meaning: m.meaning,
+        kind: this._session.meaningVisible || this._skipMic ? 'assisted' : 'independent',
+      });
+      if (res?.ok) {
+        this._emit('tool', { name: 'guardar_palabra', args: { lemma: m.lemma }, result: res });
+      }
+    }
   }
 
   async _toolListarPendientes() {
@@ -869,7 +1040,7 @@ class LiveService extends EventTarget {
       quote: String(args.quote || '').slice(0, 200),
       evidenceType: mapOutcomeToEvidence(outcome),
       demonstratedLevel: level,
-      isSpoken: args.isSpoken !== false,
+      isSpoken: args.isSpoken !== false && !this._skipMic,
       subtitlesVisible: this._session.meaningVisible,
       newLearnerFact: String(args.capability || ''),
       nextTeachingGoal: String(args.nextGoal || ''),
@@ -900,7 +1071,7 @@ class LiveService extends EventTarget {
     this._lastTickAt = Date.now();
     clearInterval(this._idleTimer);
     this._idleTimer = setInterval(() => {
-      if (!this._active || this._speaking) {
+      if (!this._active || this._speaking || this._thinking) {
         this._resetIdle();
         return;
       }
@@ -909,6 +1080,12 @@ class LiveService extends EventTarget {
       this._lastTickAt = now;
       const { clock, remind, close } = advanceIdle(this._idleClock, elapsed, true);
       this._idleClock = clock;
+      this._emit('idleTick', {
+        idleMs: clock.idleMs,
+        checkInMs: CHECK_IN_MS,
+        closeMs: IDLE_CLOSE_MS,
+        reminded: clock.reminded,
+      });
       if (remind) {
         this.sendText(
           'The learner has been silent. Ask once, briefly, in English if they are still there, tied to your last question. Then wait.',
@@ -924,6 +1101,12 @@ class LiveService extends EventTarget {
   _resetIdle() {
     this._idleClock = { idleMs: 0, reminded: false };
     this._lastTickAt = Date.now();
+    this._emit('idleTick', {
+      idleMs: 0,
+      checkInMs: CHECK_IN_MS,
+      closeMs: IDLE_CLOSE_MS,
+      reminded: false,
+    });
   }
 
   _startMinuteLimit() {
@@ -938,11 +1121,13 @@ class LiveService extends EventTarget {
     this._active = false;
     this._listening = false;
     this._speaking = false;
+    this._thinking = false;
     this._setupDone = false;
     this._ephemeralSpeak = false;
     this._skipMic = false;
     clearInterval(this._idleTimer);
     clearTimeout(this._minuteTimer);
+    clearTimeout(this._voiceThinkTimer);
 
     if (this._micNode) {
       try {
@@ -974,6 +1159,7 @@ class LiveService extends EventTarget {
       this._ws = null;
     }
     if (emitListeningOff) {
+      this._emit('thinking', { active: false });
       this._emit('listening', { active: false });
       this._emit('speaking', { active: false });
     }

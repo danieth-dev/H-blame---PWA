@@ -2,7 +2,7 @@
  * live-pronounce.js — Conexión Live aislada solo para pronunciar una palabra.
  * No toca la sesión de charla (singleton live.js).
  */
-import { getDecryptedApiKey } from './gemini.js?v=31';
+import { getDecryptedApiKey } from './gemini.js?v=38';
 
 const MODEL = 'models/gemini-3.8-live';
 const WS_PATH =
@@ -112,7 +112,7 @@ export async function pronounceWithLive(word) {
     });
 
   try {
-    await ensurePlay(); // desbloquear audio en el gesto del clic
+    await ensurePlay();
 
     await new Promise((resolve, reject) => {
       let setupDone = false;

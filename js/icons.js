@@ -1,74 +1,91 @@
 /**
  * icons.js — Iconos SVG de trazo único (ink / currentColor).
- * Sin emoji. ViewBox 24, stroke 2, caps/joins redondos.
+ * Sin emoji. ViewBox 24, stroke 1.8, caps/joins redondos.
  */
 
-function svg(paths, { size = 20, label = '' } = {}) {
+function svg(paths, { size = 22, label = '', strokeWidth = 1.8 } = {}) {
   const aria = label ? ` role="img" aria-label="${label}"` : ' aria-hidden="true"';
-  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${aria}>${paths}</svg>`;
+  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${aria}>${paths}</svg>`;
 }
 
 export const icon = {
   mic: (o) =>
     svg(
-      '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 11a7 7 0 0 1-14 0"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/>',
+      '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4"/>',
       o
     ),
-  stop: (o) => svg('<rect x="6" y="6" width="12" height="12" rx="2"/>', o),
+  stop: (o) => svg('<rect x="6" y="6" width="12" height="12" rx="2.5"/>', o),
   keyboard: (o) =>
     svg(
-      '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
+      '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>',
       o
     ),
   pin: (o) =>
     svg(
-      '<path d="M12 21s7-5.2 7-11a7 7 0 1 0-14 0c0 5.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+      '<path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2"/>',
       o
     ),
+  plus: (o) => svg('<path d="M12 5v14M5 12h14"/>', o),
+  help: (o) =>
+    svg(
+      '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01"/>',
+      o
+    ),
+  close: (o) => svg('<path d="M18 6 6 18M6 6l12 12"/>', o),
   check: (o) => svg('<path d="M5 12.5 10 17l9-11"/>', o),
   book: (o) =>
     svg(
-      '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>',
+      '<path d="M6 4h12v16H6zM6 17h12"/>',
+      o
+    ),
+  grid: (o) =>
+    svg(
+      '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+      o
+    ),
+  settings: (o) =>
+    svg(
+      '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
       o
     ),
   cup: (o) =>
     svg(
-      '<path d="M4 9h12v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V9z"/><path d="M16 11h2.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3v2M12 3v2"/>',
+      '<path d="M5 9h11v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 11h2a2 2 0 0 1 0 4h-2"/>',
       o
     ),
   sun: (o) =>
     svg(
-      '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+      '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/>',
       o
     ),
   bag: (o) =>
     svg(
-      '<path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+      '<path d="M6 8h12l-1 12H7zM9 8a3 3 0 0 1 6 0"/>',
       o
     ),
   train: (o) =>
     svg(
-      '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 12h14M9 17l-2 3M15 17l2 3"/><circle cx="9" cy="15" r="1"/><circle cx="15" cy="15" r="1"/>',
+      '<rect x="6" y="4" width="12" height="13" rx="3"/><path d="M8 20l2-3M16 20l-2-3"/>',
       o
     ),
   news: (o) =>
     svg(
-      '<path d="M4 5h12a2 2 0 0 1 2 2v12H6a2 2 0 0 1-2-2V5z"/><path d="M18 7h2a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2"/><path d="M8 9h6M8 13h6M8 17h3"/>',
-      o
-    ),
-  chat: (o) =>
-    svg(
-      '<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>',
+      '<path d="M5 5h11v14H7a2 2 0 0 1-2-2zM16 9h3v8a2 2 0 0 1-3 2"/>',
       o
     ),
   brain: (o) =>
     svg(
-      '<path d="M9.5 4.5a3 3 0 0 0-3 3v.4A2.5 2.5 0 0 0 4 10.2c0 1.2.7 2.2 1.8 2.6v.4A3 3 0 0 0 9 16.5h.3"/><path d="M14.5 4.5a3 3 0 0 1 3 3v.4A2.5 2.5 0 0 1 20 10.2c0 1.2-.7 2.2-1.8 2.6v.4A3 3 0 0 1 15 16.5h-.3"/><path d="M12 4.5v12"/><path d="M9.3 16.5c-.8.9-1.3 2-1.3 3.2M14.7 16.5c.8.9 1.3 2 1.3 3.2"/>',
+      '<path d="M12 5v14M8 7a3 3 0 0 0-3 4 3 3 0 0 0 1 5 3 3 0 0 0 6 2M16 7a3 3 0 0 1 3 4 3 3 0 0 1-1 5 3 3 0 0 1-6 2"/>',
+      o
+    ),
+  chat: (o) =>
+    svg(
+      '<path d="M5 6h14v9H10l-4 3v-3H5z"/>',
       o
     ),
   speaker: (o) =>
     svg(
-      '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
+      '<path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6"/>',
       o
     ),
 };

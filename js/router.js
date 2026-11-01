@@ -5,13 +5,14 @@
  *  - Cada pantalla es un contenedor nuevo; al reemplazar HTML, reenganchar controles
  *  - Sesión y ajustes en almacenamiento; recargar no los pierde
  */
-import { openDB, migrateFromLocalStorage, getSetting } from './db.js?v=31';
-import { loadAndApplyTheme } from './theme.js?v=31';
-import { mountBienvenida } from './views/bienvenida.js?v=31';
-import { mountCharla }     from './views/charla.js?v=31';
-import { mountTemas }      from './views/temas.js?v=31';
-import { mountPalabras }   from './views/palabras.js?v=31';
-import { mountAjustes }    from './views/ajustes.js?v=31';
+import { openDB, migrateFromLocalStorage, getSetting } from './db.js?v=38';
+import { ensureDefaultApiKey } from './gemini.js?v=38';
+import { loadAndApplyTheme } from './theme.js?v=38';
+import { mountBienvenida } from './views/bienvenida.js?v=38';
+import { mountCharla }     from './views/charla.js?v=38';
+import { mountTemas }      from './views/temas.js?v=38';
+import { mountPalabras }   from './views/palabras.js?v=38';
+import { mountAjustes }    from './views/ajustes.js?v=38';
 
 const ROUTES = {
   '/':         mountBienvenida,
@@ -50,7 +51,6 @@ export function navigate(route, replace = false) {
 }
 
 async function render(route) {
-  // Llamar unmount anterior si existe
   if (typeof currentUnmount === 'function') {
     try { currentUnmount(); } catch (_) {}
   }
@@ -62,18 +62,15 @@ async function render(route) {
 
   if (!isOnboarding) setNavActive(route);
 
-  // Limpiar vista
   viewEl.innerHTML = '';
 
   const mount = ROUTES[route] ?? ROUTES['/charla'];
   currentUnmount = await mount(viewEl, { navigate }) ?? null;
 }
 
-// Botón ajustes y brandmark en header
 btnSettings.addEventListener('click', () => navigate('/ajustes'));
 document.querySelector('.brandmark')?.addEventListener('click', () => navigate('/charla'));
 
-// Clicks en nav
 document.getElementById('bottom-nav').addEventListener('click', (e) => {
   const btn = e.target.closest('.nav-item');
   if (!btn) return;
@@ -81,28 +78,24 @@ document.getElementById('bottom-nav').addEventListener('click', (e) => {
   if (route) navigate(route);
 });
 
-// Cancelar menú de contexto (long-press nativo) excepto en texto seleccionable
 document.addEventListener('contextmenu', (e) => {
   if (!e.target.closest('.selectable')) {
     e.preventDefault();
   }
 }, { passive: false });
 
-// Hashchange (botón atrás del navegador)
 window.addEventListener('hashchange', () => render(currentRoute()));
 
-// Arranque
 (async () => {
   await openDB();
   await migrateFromLocalStorage();
+  await ensureDefaultApiKey();
   await loadAndApplyTheme();
 
-  // Si ya hizo onboarding, ir a charla
   const done = await getSetting('onboardingDone');
   const route = done ? (currentRoute() === '/' ? '/charla' : currentRoute()) : '/';
   navigate(route, true);
 
-  // Service worker: actualizar sin bucle de reload en el primer install
   if ('serviceWorker' in navigator) {
     let refreshing = false;
     const hadController = !!navigator.serviceWorker.controller;
@@ -133,4 +126,3 @@ window.addEventListener('hashchange', () => render(currentRoute()));
       .catch((e) => console.warn('SW no registrado:', e));
   }
 })();
-

@@ -1,75 +1,109 @@
 /**
- * views/bienvenida.js — Pantalla de bienvenida / onboarding
- * Reglas native-pwa:
- *  - Vista dibuja; servicio decide
- *  - Recargar no pierde sesión
- *  - Controles nativos no expuestos
+ * views/bienvenida.js — Pantalla de bienvenida / onboarding (Rediseño UX IA)
+ * Tres pasos claros, clave de API cifrada, interruptor de permiso y botón Empezar a hablar.
  */
-import { setSetting, getSetting } from '../db.js?v=31';
-import { encryptApiKey } from '../gemini.js?v=31';
+import { setSetting, getSetting } from '../db.js?v=38';
+import { encryptApiKey } from '../gemini.js?v=38';
 
 export async function mountBienvenida(container, { navigate }) {
   container.innerHTML = `
     <div class="view-bienvenida">
-      <!-- Encabezado con marca -->
-      <div class="brandmark" style="padding-top: 8px">
-        <img src="./assets/logo.png" alt="" width="40" height="40" class="brandmark__mark" />
-        <span class="brandmark__name">Háblame</span>
+      <div>
+        <div class="view-bienvenida__title">Háblame</div>
+        <div class="view-bienvenida__sub">
+          Tu compañero para hablar inglés, sin sentir que estás en un examen.
+        </div>
       </div>
 
-      <!-- Centro -->
-      <div class="view-bienvenida__center">
-        <h1>Inglés.</h1>
-        <p style="font-size:0.9375rem;color:var(--muted);line-height:1.5;margin-bottom:var(--sp-lg);max-width:300px">
-          Un solo inglés. El británico y el americano caben en él.<br>
-          El español queda debajo, como significado.
-        </p>
-
-        <!-- Clave API -->
-        <div id="key-section" style="width:100%;max-width:340px;text-align:left;margin-bottom:var(--sp-lg)">
-          <label style="font-size:0.8125rem;font-weight:700;color:var(--muted);letter-spacing:.04em;text-transform:uppercase;display:block;margin-bottom:var(--sp-xs)">
-            Clave de Gemini API
-          </label>
-          <input
-            id="api-key-input"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="AIza…"
-            class="settings-input"
-            style="margin-top:0"
-            aria-label="Clave de Gemini API"
-          />
-          <p style="font-size:0.75rem;color:var(--muted);margin-top:6px">
-            Se guarda cifrada en tu dispositivo. Nunca sale de él.
-          </p>
-          <p id="key-error" style="font-size:0.75rem;color:#C0392B;margin-top:4px" hidden>
-            La clave no puede estar vacía.
-          </p>
+      <div class="onboarding-steps">
+        <div class="onboarding-step">
+          <span class="onboarding-step__num">1</span>
+          <div>
+            <div class="onboarding-step__title">Habla, no estudies</div>
+            <div class="onboarding-step__desc">Conversas en inglés; el español solo te acompaña.</div>
+          </div>
         </div>
 
-        <!-- Greeting -->
-        <div class="view-bienvenida__greeting">Hi!</div>
-        <div class="view-bienvenida__hola">¡Hola!</div>
+        <div class="onboarding-step">
+          <span class="onboarding-step__num">2</span>
+          <div>
+            <div class="onboarding-step__title">Tu clave de Gemini</div>
+            <div class="onboarding-step__desc">Se guarda cifrada en tu dispositivo.</div>
+          </div>
+        </div>
+
+        <div class="onboarding-step">
+          <span class="onboarding-step__num">3</span>
+          <div>
+            <div class="onboarding-step__title">Tu permiso</div>
+            <div class="onboarding-step__desc">Enviamos tu voz y texto a Gemini para conversar.</div>
+          </div>
+        </div>
       </div>
 
-      <!-- Botón de entrada -->
-      <div style="width:100%;max-width:340px;margin:0 auto">
-        <button id="btn-enter" class="btn btn-primary btn-full" type="button">
-          Entrar a hablar
-        </button>
-        <p style="font-size:0.8125rem;color:var(--muted);text-align:center;margin-top:var(--sp-sm)">
-          Puedes contestar en español, en inglés o mezclando los dos.
+      <div style="flex:1"></div>
+
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <label for="api-key-input" style="font-size:14px;font-weight:700;color:var(--muted)">
+          Clave de API de Gemini
+        </label>
+        <input
+          id="api-key-input"
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Pega tu clave aquí"
+          class="settings-pill-input"
+          style="height:56px;border-radius:28px;margin-bottom:0"
+          aria-label="Clave de API de Gemini"
+        />
+        <p id="key-error" style="font-size:13px;color:#E74C3C;margin-top:2px" hidden>
+          Escribe tu clave de Gemini API para continuar.
         </p>
       </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <span style="font-size:15px;line-height:1.4">Permito enviar mi voz y texto a Gemini</span>
+        <button
+          id="btn-perm-toggle"
+          type="button"
+          role="switch"
+          aria-checked="true"
+          aria-label="Permito enviar mi voz y texto a Gemini"
+          class="toggle-switch"
+        >
+          <span class="toggle-switch__thumb"></span>
+        </button>
+      </div>
+
+      <button
+        id="btn-enter"
+        class="btn btn-gold btn-full"
+        type="button"
+        style="height:60px;border-radius:30px;font-size:17px;font-weight:800"
+      >
+        Empezar a hablar
+      </button>
     </div>
   `;
 
-  // Si ya hay clave guardada, mostrar placeholder
   const existingCipher = await getSetting('apiKey');
-  const input  = container.querySelector('#api-key-input');
-  const errEl  = container.querySelector('#key-error');
-  const btnEnter = container.querySelector('#btn-enter');
+  const savedPerm      = await getSetting('aiPermission');
+  const input          = container.querySelector('#api-key-input');
+  const errEl          = container.querySelector('#key-error');
+  const permBtn        = container.querySelector('#btn-perm-toggle');
+  const btnEnter       = container.querySelector('#btn-enter');
+
+  let permGranted = savedPerm ? savedPerm === 'granted' : true;
+  function syncPermSwitch() {
+    permBtn.setAttribute('aria-checked', permGranted ? 'true' : 'false');
+  }
+  syncPermSwitch();
+
+  permBtn.addEventListener('click', () => {
+    permGranted = !permGranted;
+    syncPermSwitch();
+  });
 
   if (existingCipher) {
     input.placeholder = '(guardada)';
@@ -80,11 +114,9 @@ export async function mountBienvenida(container, { navigate }) {
     errEl.hidden = true;
     const raw = input.value.trim();
 
-    // Si no escribió nada pero ya hay clave → continuar
     if (!raw && existingCipher) {
+      await setSetting('aiPermission', permGranted ? 'granted' : 'withdrawn');
       await setSetting('onboardingDone', true);
-      const perm = await getSetting('aiPermission');
-      if (!perm) await setSetting('aiPermission', 'granted');
       navigate('/charla', true);
       return;
     }
@@ -95,10 +127,9 @@ export async function mountBienvenida(container, { navigate }) {
       return;
     }
 
-    // Guardar clave cifrada
     const cipher = await encryptApiKey(raw);
     await setSetting('apiKey', cipher);
-    await setSetting('aiPermission', 'granted');
+    await setSetting('aiPermission', permGranted ? 'granted' : 'withdrawn');
     await setSetting('onboardingDone', true);
     navigate('/charla', true);
   });
