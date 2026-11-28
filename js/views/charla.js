@@ -16,21 +16,21 @@ import {
   saveSession,
   getProfile,
   getAllVocabulary,
-} from '../db.js?v=45';
+} from '../db.js?v=46';
 import {
   apiSendTurn,
   apiSubtitle,
-} from '../gemini.js?v=45';
-import { pacingInstruction } from '../learning.js?v=45';
+} from '../gemini.js?v=46';
+import { pacingInstruction } from '../learning.js?v=46';
 import {
   getDefaultProfile,
   getOverdueVocabulary,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=45';
-import { live } from '../live.js?v=45';
-import { icon, setBtnIconLabel } from '../icons.js?v=45';
-import { createWordSheet } from './charla-word-sheet.js?v=45';
-import { createHelpPanel } from './charla-help.js?v=45';
+} from '../pedagogy.js?v=46';
+import { live } from '../live.js?v=46';
+import { icon, setBtnIconLabel } from '../icons.js?v=46';
+import { createWordSheet } from './charla-word-sheet.js?v=46';
+import { createHelpPanel } from './charla-help.js?v=46';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -429,10 +429,10 @@ export async function mountCharla(container, { navigate }) {
     const div = document.createElement('div');
     div.className = `bubble bubble--${speaker} selectable`;
     div.dataset.turnId = id;
+    div.innerHTML = `<span class="bubble__text">${decorateTappableWords(text)}</span>`;
+    const textSpan = div.querySelector('.bubble__text');
+    if (textSpan) textSpan.dataset.rawText = text;
     if (speaker === 'tutor') {
-      div.innerHTML = `<span class="bubble__text">${decorateTappableWords(text)}</span>`;
-      const textSpan = div.querySelector('.bubble__text');
-      if (textSpan) textSpan.dataset.rawText = text;
       if (subtitle) {
         const sub = document.createElement('div');
         sub.className = 'bubble__subtitle';
@@ -446,8 +446,6 @@ export async function mountCharla(container, { navigate }) {
         sub.dataset.pending = '1';
         div.appendChild(sub);
       }
-    } else {
-      div.innerHTML = `<span class="bubble__text">${escHtml(text)}</span>`;
     }
     chatScroll.appendChild(div);
     chatScroll.scrollTop = chatScroll.scrollHeight;
@@ -487,13 +485,9 @@ export async function mountCharla(container, { navigate }) {
     }
 
     const textSpan = el.querySelector('.bubble__text');
-    if (speaker === 'tutor') {
-      if (textSpan.dataset.rawText !== text) {
-        textSpan.innerHTML = decorateTappableWords(text);
-        textSpan.dataset.rawText = text;
-      }
-    } else {
-      textSpan.textContent = text;
+    if (textSpan.dataset.rawText !== text) {
+      textSpan.innerHTML = decorateTappableWords(text);
+      textSpan.dataset.rawText = text;
     }
 
     if (subtitle != null && speaker === 'tutor') {

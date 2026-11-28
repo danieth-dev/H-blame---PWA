@@ -6,7 +6,7 @@
  *  - Voz: gemini-3.8-live (live.js)
  * La clave se lee desde IDB (cifrada con crypto.subtle).
  */
-import { getSetting, setSetting } from './db.js?v=45';
+import { getSetting, setSetting } from './db.js?v=46';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 /** Clave local opcional (nunca en el repo; soporta formatos AQ.* y AIza*). */
@@ -338,6 +338,12 @@ function localExplain(word, sentence) {
 /** Genera 3 arranques de frase rápidos según la última pregunta del tutor. */
 export function deriveQuickStarters(lastTutorSpeech = '') {
   const q = String(lastTutorSpeech || '').toLowerCase();
+  if (/would you like|do you want|can i get you|anything else/.test(q)) {
+    return ['Yes, I want…', 'No, thank you…', 'I would prefer…'];
+  }
+  if (/\b(?:which|or)\b/.test(q)) {
+    return ['I prefer…', 'I would like…', 'Either is fine…'];
+  }
   if (/relax|after a long day|free time|evening|usually/.test(q)) {
     return ['I usually…', 'After work, I…', 'I like to…'];
   }

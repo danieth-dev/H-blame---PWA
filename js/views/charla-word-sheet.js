@@ -1,10 +1,10 @@
 ﻿/**
  * views/charla-word-sheet.js — Subcontrolador de la hoja de palabra en Charla.
  */
-import { apiExplainWord, clearExplainCache } from '../gemini.js?v=45';
-import { live } from '../live.js?v=45';
-import { pronounceWithLive } from '../live-pronounce.js?v=45';
-import { speakWordBrowser } from '../tts.js?v=45';
+import { apiExplainWord, clearExplainCache } from '../gemini.js?v=46';
+import { live } from '../live.js?v=46';
+import { pronounceWithLive } from '../live-pronounce.js?v=46';
+import { speakWordBrowser } from '../tts.js?v=46';
 
 export function createWordSheet(
   container,

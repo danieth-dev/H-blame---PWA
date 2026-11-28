@@ -2,15 +2,15 @@
  * views/ajustes.js — Pantalla de ajustes (Rediseño UX IA)
  * Apariencia Crema/Tinta, clave cifrada, interruptor de permiso, minutos, intereses, uso y licencia Mural.
  */
-import { getSetting, setSetting } from '../db.js?v=45';
-import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=45';
-import { live } from '../live.js?v=45';
+import { getSetting, setSetting } from '../db.js?v=46';
+import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=46';
+import { live } from '../live.js?v=46';
 import {
   THEME_CREMA,
   THEME_TINTA,
   normalizeTheme,
   saveTheme,
-} from '../theme.js?v=45';
+} from '../theme.js?v=46';
 
 export async function mountAjustes(container) {
   container.innerHTML = `

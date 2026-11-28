@@ -14,8 +14,8 @@ import {
   getAllVocabulary,
   putVocab,
   putVocabBatch,
-} from './db.js?v=45';
-import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord } from './gemini.js?v=45';
+} from './db.js?v=46';
+import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord } from './gemini.js?v=46';
 import {
   getDefaultProfile,
   applyProfileTurn,
@@ -23,10 +23,10 @@ import {
   getOverdueVocabulary,
   detectUsedVocabularyInTurn,
   LEVEL_DESCRIPTIONS,
-} from './pedagogy.js?v=45';
-import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=45';
-import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=45';
-import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=45';
+} from './pedagogy.js?v=46';
+import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=46';
+import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=46';
+import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=46';
 
 const LANG = 'en';
 const INPUT_RATE = 16000;
@@ -780,7 +780,7 @@ class LiveService extends EventTarget {
     let usedWorklet = false;
     if (this._micCtx.audioWorklet) {
       try {
-        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=45');
+        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=46');
         const worklet = new AudioWorkletNode(this._micCtx, 'pcm-capture-processor');
         worklet.port.onmessage = (ev) => {
           if (ev.data instanceof ArrayBuffer) this._sendPcmBytes(new Uint8Array(ev.data));
