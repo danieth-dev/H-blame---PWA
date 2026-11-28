@@ -14,8 +14,8 @@ import {
   getAllVocabulary,
   putVocab,
   putVocabBatch,
-} from './db.js?v=39';
-import { getDecryptedApiKey, buildSystemPrompt } from './gemini.js?v=39';
+} from './db.js?v=41';
+import { getDecryptedApiKey, buildSystemPrompt } from './gemini.js?v=41';
 import {
   getDefaultProfile,
   applyProfileTurn,
@@ -23,10 +23,10 @@ import {
   getOverdueVocabulary,
   detectUsedVocabularyInTurn,
   LEVEL_DESCRIPTIONS,
-} from './pedagogy.js?v=39';
-import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=39';
-import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=39';
-import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=39';
+} from './pedagogy.js?v=41';
+import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=41';
+import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=41';
+import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=41';
 
 const LANG = 'en';
 const INPUT_RATE = 16000;
@@ -747,30 +747,47 @@ class LiveService extends EventTarget {
       await this._micCtx.resume().catch(() => {});
     }
     this._micSource = this._micCtx.createMediaStreamSource(this._micStream);
-    const bufferSize = 4096;
-    // shortcut: ScriptProcessorNode deprecated, upgrade to AudioWorkletNode when a worklet asset is added to PRECACHE
-    this._micNode = this._micCtx.createScriptProcessor(bufferSize, 1, 1);
-    this._micNode.onaudioprocess = (e) => {
-      if (!this._active || !this._setupDone || !this._ws || this._ws.readyState !== WebSocket.OPEN) return;
-      const input = e.inputBuffer.getChannelData(0);
-      const pcm = downsampleTo16k(input, this._micCtx.sampleRate);
-      const bytes = new Uint8Array(pcm.buffer);
-      this._ws.send(
-        JSON.stringify({
-          realtimeInput: {
-            audio: {
-              data: bytesToBase64(bytes),
-              mimeType: `audio/pcm;rate=${INPUT_RATE}`,
-            },
-          },
-        })
-      );
-    };
+    let usedWorklet = false;
+    if (this._micCtx.audioWorklet) {
+      try {
+        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=41');
+        const worklet = new AudioWorkletNode(this._micCtx, 'pcm-capture-processor');
+        worklet.port.onmessage = (ev) => {
+          if (ev.data instanceof ArrayBuffer) this._sendPcmBytes(new Uint8Array(ev.data));
+        };
+        this._micNode = worklet;
+        usedWorklet = true;
+      } catch (e) {
+        console.warn('AudioWorklet falló, usando ScriptProcessor:', e?.message || e);
+      }
+    }
+    if (!usedWorklet) {
+      this._micNode = this._micCtx.createScriptProcessor(4096, 1, 1);
+      this._micNode.onaudioprocess = (e) => {
+        const input = e.inputBuffer.getChannelData(0);
+        const pcm = downsampleTo16k(input, this._micCtx.sampleRate);
+        this._sendPcmBytes(new Uint8Array(pcm.buffer));
+      };
+    }
     const mute = this._micCtx.createGain();
     mute.gain.value = 0;
     this._micSource.connect(this._micNode);
     this._micNode.connect(mute);
     mute.connect(this._micCtx.destination);
+  }
+
+  _sendPcmBytes(bytes) {
+    if (!this._active || !this._setupDone || !this._ws || this._ws.readyState !== WebSocket.OPEN) return;
+    this._ws.send(
+      JSON.stringify({
+        realtimeInput: {
+          audio: {
+            data: bytesToBase64(bytes),
+            mimeType: `audio/pcm;rate=${INPUT_RATE}`,
+          },
+        },
+      })
+    );
   }
 
   async _handleToolCalls(calls) {
@@ -1152,6 +1169,7 @@ class LiveService extends EventTarget {
     clearTimeout(this._voiceThinkTimer);
 
     if (this._micNode) {
+      if (this._micNode.port) this._micNode.port.onmessage = null;
       try {
         this._micNode.disconnect();
       } catch (_) {}

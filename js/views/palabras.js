@@ -2,7 +2,7 @@
  * views/palabras.js — Libreta de palabras + bloque "Tu inglés hoy" (Rediseño UX IA)
  * Tarjetas interactivas con pronunciación (Aoede + fallback TTS) y "Practicar en charla".
  */
-import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=39';
+import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=41';
 import {
   applyVocabularyDecay,
   getDefaultProfile,
@@ -11,11 +11,11 @@ import {
   getTodayDateStr,
   addDaysToDate,
   pickReviewLemmas,
-} from '../pedagogy.js?v=39';
-import { pronounceWithLive } from '../live-pronounce.js?v=39';
-import { speakWordBrowser } from '../tts.js?v=39';
-import { getLocalPhonetics } from '../gemini.js?v=39';
-import { icon } from '../icons.js?v=39';
+} from '../pedagogy.js?v=41';
+import { pronounceWithLive } from '../live-pronounce.js?v=41';
+import { speakWordBrowser } from '../tts.js?v=41';
+import { getLocalPhonetics } from '../gemini.js?v=41';
+import { icon } from '../icons.js?v=41';
 
 const STAGE_LABEL = ['Nueva', 'Frágil', 'Creciendo', 'Estable'];
 
@@ -74,7 +74,7 @@ export async function mountPalabras(container, { navigate }) {
 
       <!-- Bloque "Tu inglés hoy" -->
       <div class="english-today-card" id="english-today-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div class="english-today-card__head">
           <div class="english-today-card__kicker">TU INGLÉS HOY</div>
           <div id="today-srs-stats" class="english-today-card__stats"></div>
         </div>
@@ -99,14 +99,14 @@ export async function mountPalabras(container, { navigate }) {
         <button type="button" class="custom-pill" data-filter="3">Estables</button>
       </div>
 
-      <div id="words-loading" style="text-align:center;padding:var(--sp-xl)">
-        <div class="spinner" style="margin:0 auto"></div>
+      <div id="words-loading" class="loading-box">
+        <div class="spinner spinner--center"></div>
       </div>
       <div id="words-list" class="word-list" hidden></div>
       <div id="words-empty" class="empty-state" hidden>
         <div class="empty-state__icon">${icon.book({ size: 36 })}</div>
         <p id="empty-msg">Aún no hay palabras guardadas.<br>Empieza a hablar y aparecerán aquí.</p>
-        <button type="button" id="btn-seed-starter" class="btn btn-outline-gold" style="margin-top:14px;min-height:42px;height:auto;padding:8px 18px;font-size:15px">
+        <button type="button" id="btn-seed-starter" class="btn btn-outline-gold btn--wrap">
           Cargar palabras iniciales (fun · although · dream · journey)
         </button>
       </div>
@@ -191,15 +191,15 @@ export async function mountPalabras(container, { navigate }) {
       card.className = 'word-card';
       card.innerHTML = `
         <div class="word-card__top">
-          <div style="flex:1;min-width:0">
-            <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+          <div class="flex-1">
+            <div class="word-card__lemma-row">
               <div class="word-card__lemma">${escHtml(item.lemma)}</div>
-              <span style="font-size:13px;color:var(--muted);font-weight:500">${escHtml(phonText)}</span>
+              <span class="word-card__phon">${escHtml(phonText)}</span>
             </div>
             <div class="word-card__meaning">
               ${escHtml(item.meaning)}${item.quote ? ` · <em>${escHtml(item.quote)}</em>` : ''}
             </div>
-            <div style="font-size:12px;color:var(--muted);margin-top:3px;opacity:0.85">${escHtml(scheduleHint)}</div>
+            <div class="word-card__schedule">${escHtml(scheduleHint)}</div>
           </div>
           <span class="stage-pill stage-pill--${stage}">${STAGE_LABEL[stage] || 'Nueva'}</span>
         </div>
@@ -210,7 +210,7 @@ export async function mountPalabras(container, { navigate }) {
           <button type="button" class="btn-outline-gold word-card__practice" data-practice="${escHtml(item.lemma)}">
             Practicar en charla
           </button>
-          <span style="flex:1"></span>
+          <span class="flex-1"></span>
           <span class="word-bars" aria-label="Etapa ${stage} de 3">
             <span class="word-bar${stage >= 1 ? ' lit' : ''}"></span>
             <span class="word-bar${stage >= 2 ? ' lit' : ''}"></span>

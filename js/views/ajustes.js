@@ -2,20 +2,20 @@
  * views/ajustes.js — Pantalla de ajustes (Rediseño UX IA)
  * Apariencia Crema/Tinta, clave cifrada, interruptor de permiso, minutos, intereses, uso y licencia Mural.
  */
-import { getSetting, setSetting } from '../db.js?v=39';
-import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=39';
-import { live } from '../live.js?v=39';
+import { getSetting, setSetting } from '../db.js?v=41';
+import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=41';
+import { live } from '../live.js?v=41';
 import {
   THEME_CREMA,
   THEME_TINTA,
   normalizeTheme,
   saveTheme,
-} from '../theme.js?v=39';
+} from '../theme.js?v=41';
 
 export async function mountAjustes(container) {
   container.innerHTML = `
     <div class="view-ajustes">
-      <div style="padding-bottom:14px">
+      <div class="ajustes-head">
         <h2 class="view-title">Ajustes</h2>
       </div>
 
@@ -50,15 +50,15 @@ export async function mountAjustes(container) {
           class="settings-pill-input"
           aria-label="Clave"
         />
-        <div style="display:flex;gap:10px">
-          <button id="btn-save-key" class="btn btn-gold" type="button" style="height:48px;border-radius:24px;font-size:17px">
+        <div class="settings-actions">
+          <button id="btn-save-key" class="btn btn-gold btn--sm" type="button">
             Guardar
           </button>
-          <button id="btn-clear-key" class="btn btn-secondary" type="button" style="height:48px;border-radius:24px;font-size:17px">
+          <button id="btn-clear-key" class="btn btn-secondary btn--sm" type="button">
             Borrar
           </button>
         </div>
-        <p id="key-msg" style="font-size:13px;margin-top:8px;color:var(--muted)" hidden></p>
+        <p id="key-msg" class="settings-msg" hidden></p>
       </div>
 
       <!-- PRIVACIDAD E IA -->
@@ -66,7 +66,7 @@ export async function mountAjustes(container) {
         <div class="settings-block__kicker">PRIVACIDAD E IA</div>
         <div class="settings-block__title">Permiso para enviar voz y texto</div>
         <div class="settings-block__sub">Permite que Háblame envíe tu voz y respuestas a Gemini.</div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div class="settings-perm-row">
           <button
             id="btn-toggle-ai"
             type="button"
@@ -77,7 +77,7 @@ export async function mountAjustes(container) {
           >
             <span class="toggle-switch__thumb"></span>
           </button>
-          <span id="ai-status-text" style="font-size:15px;font-weight:700">Concedido</span>
+          <span id="ai-status-text" class="settings-perm-status">Concedido</span>
         </div>
       </div>
 
@@ -107,10 +107,10 @@ export async function mountAjustes(container) {
           placeholder="Música, cocina, viajes…"
           aria-label="Temas que te gustan"
         ></textarea>
-        <button id="btn-save-interests" class="btn btn-gold" type="button" style="height:48px;border-radius:24px;font-size:17px">
+        <button id="btn-save-interests" class="btn btn-gold btn--sm" type="button">
           Guardar intereses
         </button>
-        <p id="interests-msg" style="font-size:13px;margin-top:8px;color:var(--muted)" hidden></p>
+        <p id="interests-msg" class="settings-msg" hidden></p>
       </div>
 
       <!-- DATOS DE USO -->
@@ -118,7 +118,7 @@ export async function mountAjustes(container) {
         <div class="settings-block__kicker">DATOS DE USO</div>
         <div class="settings-block__title">Tiempo de voz</div>
         <div id="voice-ms" class="settings-block__sub">0 s de voz</div>
-        <button id="btn-clear-usage" class="btn btn-secondary" type="button" style="height:48px;border-radius:24px;font-size:17px">
+        <button id="btn-clear-usage" class="btn btn-secondary btn--sm" type="button">
           Borrar datos de uso
         </button>
       </div>
@@ -126,15 +126,15 @@ export async function mountAjustes(container) {
       <!-- LICENCIA -->
       <div class="settings-block">
         <div class="settings-block__kicker">LICENCIA</div>
-        <div class="settings-block__sub" style="margin-top:0">
+        <div class="settings-block__sub settings-block__sub--flush">
           Partes de este software adaptan Mural. Copyright &copy; 2026 Hackmamba (MIT).
         </div>
-        <button id="btn-show-notice" class="btn btn-secondary" type="button" style="height:42px;border-radius:21px;font-size:15px">
+        <button id="btn-show-notice" class="btn btn-secondary btn--xs" type="button">
           Ver aviso de licencia
         </button>
       </div>
 
-      <div style="text-align:center;font-size:13px;color:var(--muted);padding-top:12px">
+      <div class="settings-footer">
         Háblame PWA · local-first
       </div>
     </div>
@@ -143,8 +143,8 @@ export async function mountAjustes(container) {
     <div id="notice-sheet-backdrop" class="sheet-backdrop" hidden>
       <div class="sheet" role="dialog" aria-labelledby="notice-sheet-title">
         <span class="sheet__handle"></span>
-        <h3 id="notice-sheet-title" style="font-size:20px;font-weight:800">Aviso de licencia (Mural)</h3>
-        <pre class="selectable" style="font-family:monospace;font-size:12px;line-height:1.45;background:var(--cream);padding:14px;border-radius:16px;white-space:pre-wrap;max-height:50vh;overflow-y:auto;border:1px solid var(--border)">Parts of this software adapt Mural.
+        <h3 id="notice-sheet-title" class="sheet__title">Aviso de licencia (Mural)</h3>
+        <pre class="selectable sheet__code">Parts of this software adapt Mural.
 Copyright (c) 2026 Hackmamba
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -164,7 +164,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.</pre>
-        <button id="notice-sheet-close" class="btn btn-secondary btn-full" type="button" style="height:48px;border-radius:24px;font-size:17px">
+        <button id="notice-sheet-close" class="btn btn-secondary btn-full btn--sm" type="button">
           Cerrar
         </button>
       </div>

@@ -2,8 +2,8 @@
  * views/bienvenida.js — Pantalla de bienvenida / onboarding (Rediseño UX IA)
  * Tres pasos claros, clave de API cifrada, interruptor de permiso y botón Empezar a hablar.
  */
-import { setSetting, getSetting } from '../db.js?v=39';
-import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=39';
+import { setSetting, getSetting } from '../db.js?v=41';
+import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=41';
 
 export async function mountBienvenida(container, { navigate }) {
   container.innerHTML = `
@@ -41,10 +41,10 @@ export async function mountBienvenida(container, { navigate }) {
         </div>
       </div>
 
-      <div style="flex:1"></div>
+      <div class="flex-1"></div>
 
-      <div style="display:flex;flex-direction:column;gap:8px">
-        <label for="api-key-input" style="font-size:14px;font-weight:700;color:var(--muted)">
+      <div class="bienvenida-field">
+        <label for="api-key-input" class="bienvenida-label">
           Clave de API de Gemini
         </label>
         <input
@@ -53,17 +53,16 @@ export async function mountBienvenida(container, { navigate }) {
           autocomplete="off"
           spellcheck="false"
           placeholder="Pega tu clave aquí"
-          class="settings-pill-input"
-          style="height:56px;border-radius:28px;margin-bottom:0"
+          class="settings-pill-input bienvenida-input"
           aria-label="Clave de API de Gemini"
         />
-        <p id="key-error" style="font-size:13px;color:#E74C3C;margin-top:2px" hidden>
+        <p id="key-error" class="bienvenida-error" hidden>
           Escribe tu clave de Gemini API para continuar.
         </p>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-        <span style="font-size:15px;line-height:1.4">Permito enviar mi voz y texto a Gemini</span>
+      <div class="bienvenida-perm">
+        <span>Permito enviar mi voz y texto a Gemini</span>
         <button
           id="btn-perm-toggle"
           type="button"
@@ -78,9 +77,8 @@ export async function mountBienvenida(container, { navigate }) {
 
       <button
         id="btn-enter"
-        class="btn btn-gold btn-full"
+        class="btn btn-gold btn-full btn--xl"
         type="button"
-        style="height:60px;border-radius:30px;font-size:17px;font-weight:800"
       >
         Empezar a hablar
       </button>

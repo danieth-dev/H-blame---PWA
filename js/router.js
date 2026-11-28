@@ -5,15 +5,15 @@
  *  - Cada pantalla es un contenedor nuevo; al reemplazar HTML, reenganchar controles
  *  - Sesión y ajustes en almacenamiento; recargar no los pierde
  */
-import { openDB, migrateFromLocalStorage, getSetting } from './db.js?v=39';
-import { ensureDefaultApiKey } from './gemini.js?v=39';
-import { loadAndApplyTheme } from './theme.js?v=39';
-import { live } from './live.js?v=39';
-import { mountBienvenida } from './views/bienvenida.js?v=39';
-import { mountCharla }     from './views/charla.js?v=39';
-import { mountTemas }      from './views/temas.js?v=39';
-import { mountPalabras }   from './views/palabras.js?v=39';
-import { mountAjustes }    from './views/ajustes.js?v=39';
+import { openDB, migrateFromLocalStorage, getSetting } from './db.js?v=41';
+import { ensureDefaultApiKey } from './gemini.js?v=41';
+import { loadAndApplyTheme } from './theme.js?v=41';
+import { live } from './live.js?v=41';
+import { mountBienvenida } from './views/bienvenida.js?v=41';
+import { mountCharla }     from './views/charla.js?v=41';
+import { mountTemas }      from './views/temas.js?v=41';
+import { mountPalabras }   from './views/palabras.js?v=41';
+import { mountAjustes }    from './views/ajustes.js?v=41';
 
 const ROUTES = {
   '/':         mountBienvenida,

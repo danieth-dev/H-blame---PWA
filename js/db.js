@@ -129,9 +129,22 @@ export function putVocabBatch(pieces) {
   });
 }
 
-/** Guarda una sesión de conversación. */
+const MAX_SESSIONS = 20;
+
+/** Guarda una sesión de conversación y poda las más antiguas más allá de MAX_SESSIONS. */
 export function saveSession(session) {
-  return withStore('sessions', 'readwrite', (s) => s.add(session));
+  return withStore('sessions', 'readwrite', (s) => {
+    s.add(session);
+    const cursorReq = s.index('createdAt').openCursor(null, 'prev');
+    let seen = 0;
+    cursorReq.onsuccess = (e) => {
+      const cursor = e.target.result;
+      if (!cursor) return;
+      seen += 1;
+      if (seen > MAX_SESSIONS) cursor.delete();
+      cursor.continue();
+    };
+  });
 }
 
 /* ──────────────────────────────────────────────

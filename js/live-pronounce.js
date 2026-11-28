@@ -2,9 +2,9 @@
  * live-pronounce.js — Conexión Live aislada solo para pronunciar una palabra.
  * No toca la sesión de charla (singleton live.js).
  */
-import { getSetting } from './db.js?v=39';
-import { getDecryptedApiKey } from './gemini.js?v=39';
-import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=39';
+import { getSetting } from './db.js?v=41';
+import { getDecryptedApiKey } from './gemini.js?v=41';
+import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=41';
 
 const SYSTEM = `You are a pronunciation speaker only.
 When given an English word, speak that single word aloud once, clearly, with natural stress.

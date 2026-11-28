@@ -1,11 +1,11 @@
 /**
  * views/temas.js — Selector de situación + tarjeta dorada "Para hoy" (Rediseño UX IA)
  */
-import { icon } from '../icons.js?v=39';
-import { THEME_TINTA, normalizeTheme } from '../theme.js?v=39';
-import { getAllVocabulary } from '../db.js?v=39';
-import { applyVocabularyDecay, pickReviewLemmas } from '../pedagogy.js?v=39';
-import { SITUATIONS_LIST } from '../situations.js?v=39';
+import { icon } from '../icons.js?v=41';
+import { THEME_TINTA, normalizeTheme } from '../theme.js?v=41';
+import { getAllVocabulary } from '../db.js?v=41';
+import { applyVocabularyDecay, pickReviewLemmas } from '../pedagogy.js?v=41';
+import { SITUATIONS_LIST } from '../situations.js?v=41';
 
 function themeCardColor(theme) {
   const mode = normalizeTheme(document.documentElement.getAttribute('data-theme'));
@@ -23,7 +23,7 @@ export async function mountTemas(container, { navigate }) {
       </div>
 
       <button id="btn-today-review" type="button" class="today-review-banner">
-        <span style="flex:1">
+        <span class="flex-1">
           <span class="today-review-banner__kicker">PARA HOY</span>
           <span id="today-review-label" class="today-review-banner__main">Repasar 3 palabras</span>
         </span>

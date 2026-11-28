@@ -16,25 +16,21 @@ import {
   saveSession,
   getProfile,
   getAllVocabulary,
-} from '../db.js?v=39';
+} from '../db.js?v=41';
 import {
   apiSendTurn,
-  apiRequestHelp,
-  apiExplainWord,
   apiSubtitle,
-  clearExplainCache,
-  deriveQuickStarters,
-} from '../gemini.js?v=39';
-import { pacingInstruction } from '../learning.js?v=39';
+} from '../gemini.js?v=41';
+import { pacingInstruction } from '../learning.js?v=41';
 import {
   getDefaultProfile,
   getOverdueVocabulary,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=39';
-import { live } from '../live.js?v=39';
-import { pronounceWithLive } from '../live-pronounce.js?v=39';
-import { speakWordBrowser } from '../tts.js?v=39';
-import { icon, setBtnIconLabel } from '../icons.js?v=39';
+} from '../pedagogy.js?v=41';
+import { live } from '../live.js?v=41';
+import { icon, setBtnIconLabel } from '../icons.js?v=41';
+import { createWordSheet } from './charla-word-sheet.js?v=41';
+import { createHelpPanel } from './charla-help.js?v=41';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -52,16 +48,7 @@ export async function mountCharla(container, { navigate }) {
   let usedHelpInTurn = false;
   const subtitleInFlight = new Set();
   const subtitleCache = new Map();
-  let sheetWord = '';
-  let sheetSentence = '';
-  let sheetPhonetic = '';
-  let sheetSpanishPron = '';
-  let sheetMeaning = '';
-  let sheetExample = '';
-  let wordExplainReady = false;
-  let explainReqSeq = 0;
   let sendingTyped = false;
-  let unmounted = false;
 
   let hasNewTopic = false;
   try {
@@ -94,7 +81,7 @@ export async function mountCharla(container, { navigate }) {
           ${icon.pin({ size: 20 })}
           <span id="situation-label">Libre · Cambiar</span>
         </button>
-        <span style="flex:1"></span>
+        <span class="flex-1"></span>
         <button
           id="btn-meaning"
           type="button"
@@ -115,7 +102,7 @@ export async function mountCharla(container, { navigate }) {
       <!-- Tira compacta de palabras SRS activas para usar en esta charla -->
       <div id="srs-target-bar" class="srs-target-bar" hidden>
         <span class="srs-target-bar__label">Para usar:</span>
-        <div id="srs-target-pills" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+        <div id="srs-target-pills" class="srs-target-bar__pills"></div>
       </div>
 
       <!-- Área de conversación -->
@@ -158,7 +145,7 @@ export async function mountCharla(container, { navigate }) {
             placeholder="Responde en inglés, español o mezclado…"
             aria-label="Respuesta escrita"
           />
-          <button id="btn-send" class="btn btn-gold" type="button" style="height:50px;padding:0 20px;font-size:16px;flex-shrink:0">
+          <button id="btn-send" class="btn btn-gold btn--md" type="button">
             Enviar
           </button>
         </div>
@@ -184,7 +171,7 @@ export async function mountCharla(container, { navigate }) {
       <div class="sheet" role="dialog" aria-labelledby="word-sheet-title">
         <span class="sheet__handle"></span>
         <div class="word-sheet__head">
-          <div style="flex:1;min-width:0">
+          <div class="flex-1">
             <div id="word-sheet-title" class="word-sheet__title"></div>
             <div id="word-sheet-meta" class="word-sheet__meta"></div>
           </div>
@@ -195,13 +182,13 @@ export async function mountCharla(container, { navigate }) {
         <div id="word-sheet-body" class="selectable word-sheet__body"></div>
         <div id="word-sheet-example" class="selectable word-sheet__example"></div>
         <div class="word-sheet__actions">
-          <button id="word-sheet-practice" class="btn btn-gold btn-full" type="button" style="height:56px;border-radius:28px;font-size:17px">
+          <button id="word-sheet-practice" class="btn btn-gold btn-full" type="button">
             Quiero practicarla en la charla
           </button>
-          <button id="word-sheet-retry" class="btn btn-secondary btn-full" type="button" hidden style="height:48px;border-radius:24px;font-size:16px">
+          <button id="word-sheet-retry" class="btn btn-secondary btn-full btn--sm" type="button" hidden>
             Reintentar explicación
           </button>
-          <button id="word-sheet-close" class="btn btn-secondary btn-full" type="button" style="height:48px;border-radius:24px;font-size:17px">
+          <button id="word-sheet-close" class="btn btn-secondary btn-full btn--sm" type="button">
             Cerrar
           </button>
         </div>
@@ -212,18 +199,18 @@ export async function mountCharla(container, { navigate }) {
     <div id="ai-perm-backdrop" class="sheet-backdrop" hidden>
       <div class="sheet" role="dialog" aria-labelledby="ai-perm-title">
         <span class="sheet__handle"></span>
-        <h3 id="ai-perm-title" style="font-size:20px;font-weight:800">Permiso para conversar</h3>
-        <p style="font-size:16px;line-height:1.45;color:var(--muted)">
+        <h3 id="ai-perm-title" class="sheet__title">Permiso para conversar</h3>
+        <p class="sheet__text">
           Háblame necesita enviar tu voz o texto a Gemini API para generar las respuestas en inglés.
         </p>
-        <p style="font-size:14px;color:var(--muted)">
+        <p class="sheet__sub">
           Los datos van directo a Google Gemini con tu clave. Puedes cambiar el permiso en Ajustes.
         </p>
         <div class="word-sheet__actions">
-          <button id="btn-grant-ai" class="btn btn-gold btn-full" type="button" style="height:54px;border-radius:27px">
+          <button id="btn-grant-ai" class="btn btn-gold btn-full btn--lg" type="button">
             Permitir y continuar
           </button>
-          <button id="btn-cancel-ai" class="btn btn-secondary btn-full" type="button" style="height:48px;border-radius:24px">
+          <button id="btn-cancel-ai" class="btn btn-secondary btn-full btn--sm" type="button">
             Ahora no
           </button>
         </div>
@@ -234,15 +221,15 @@ export async function mountCharla(container, { navigate }) {
     <div id="confirm-new-backdrop" class="sheet-backdrop" hidden>
       <div class="sheet" role="dialog" aria-labelledby="confirm-new-title">
         <span class="sheet__handle"></span>
-        <h3 id="confirm-new-title" style="font-size:20px;font-weight:800">¿Nueva charla?</h3>
-        <p style="font-size:16px;line-height:1.45;color:var(--muted)">
+        <h3 id="confirm-new-title" class="sheet__title">¿Nueva charla?</h3>
+        <p class="sheet__text">
           Se limpia la conversación en pantalla. Tus palabras y tu progreso se quedan guardados.
         </p>
         <div class="word-sheet__actions">
-          <button id="btn-confirm-new" class="btn btn-gold btn-full" type="button" style="height:54px;border-radius:27px">
+          <button id="btn-confirm-new" class="btn btn-gold btn-full btn--lg" type="button">
             Empezar de nuevo
           </button>
-          <button id="btn-cancel-new" class="btn btn-secondary btn-full" type="button" style="height:48px;border-radius:24px">
+          <button id="btn-cancel-new" class="btn btn-secondary btn-full btn--sm" type="button">
             Cancelar
           </button>
         </div>
@@ -255,7 +242,6 @@ export async function mountCharla(container, { navigate }) {
   const btnType            = container.querySelector('#btn-type');
   const btnSend            = container.querySelector('#btn-send');
   const btnMeaning         = container.querySelector('#btn-meaning');
-  const btnHelp            = container.querySelector('#btn-help');
   const btnNew             = container.querySelector('#btn-new');
   const textInput          = container.querySelector('#text-input');
   const typeRow            = container.querySelector('#type-row');
@@ -264,20 +250,6 @@ export async function mountCharla(container, { navigate }) {
   const voiceStatus        = container.querySelector('#voice-status');
   const liveBannerText     = container.querySelector('#live-banner-text');
   const idleBarFill        = container.querySelector('#idle-bar-fill');
-  const helpCard           = container.querySelector('#help-card');
-  const helpClose          = container.querySelector('#help-card-close');
-  const helpSimpleText     = container.querySelector('#help-simple-text');
-  const helpSimpleSub      = container.querySelector('#help-simple-sub');
-  const helpStarters       = container.querySelector('#help-starters');
-  const wordBackdrop       = container.querySelector('#word-sheet-backdrop');
-  const wordTitle          = container.querySelector('#word-sheet-title');
-  const wordMeta           = container.querySelector('#word-sheet-meta');
-  const wordBody           = container.querySelector('#word-sheet-body');
-  const wordExample        = container.querySelector('#word-sheet-example');
-  const wordPractice       = container.querySelector('#word-sheet-practice');
-  const wordClose          = container.querySelector('#word-sheet-close');
-  const wordSpeak          = container.querySelector('#word-sheet-speak');
-  const wordRetry          = container.querySelector('#word-sheet-retry');
   const aiPermBackdrop     = container.querySelector('#ai-perm-backdrop');
   const btnGrantAi         = container.querySelector('#btn-grant-ai');
   const btnCancelAi        = container.querySelector('#btn-cancel-ai');
@@ -393,7 +365,7 @@ export async function mountCharla(container, { navigate }) {
         <div class="charla-empty__hint">
           Toca <b>Hablar</b> o el teclado para empezar en inglés, español o mezclando los dos.
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:8px">
+        <div class="charla-empty__actions">
           <button type="button" class="help-starter-pill" data-empty-action="greet">Empezar con saludo</button>
           <button type="button" class="help-starter-pill" data-empty-action="srs">Repasar 3 palabras</button>
           <button type="button" class="help-starter-pill" data-empty-action="topic">Elegir tema</button>
@@ -550,7 +522,7 @@ export async function mountCharla(container, { navigate }) {
       chatScroll.appendChild(card);
     }
     card.innerHTML = `
-      <span style="flex:1;line-height:1.4">${escHtml(message)}</span>
+      <span class="system-card__msg">${escHtml(message)}</span>
       ${ctaLabel ? `<button type="button" class="system-card__btn">${escHtml(ctaLabel)}</button>` : ''}
     `;
     if (ctaLabel && typeof onCta === 'function') {
@@ -575,137 +547,35 @@ export async function mountCharla(container, { navigate }) {
   }
 
   // ── Hoja de palabra ──────────────────────────────────────────────────
-  async function loadWordExplain({ force = false } = {}) {
-    const word = sheetWord;
-    const sentence = sheetSentence;
-    if (!word) return;
-    const reqId = ++explainReqSeq;
-    wordExplainReady = false;
-    wordPractice.disabled = true;
-    sheetMeaning = '';
-    sheetExample = '';
-    wordMeta.textContent = '…';
-    wordBody.textContent = 'Buscando significado…';
-    wordExample.textContent = '';
-    wordRetry.hidden = true;
-    try {
-      const result = await apiExplainWord({ word, sentence, force });
-      if (unmounted || reqId !== explainReqSeq) return;
-      sheetWord = result.word || word;
-      sheetPhonetic = result.phonetic || `/${sheetWord.toLowerCase()}/`;
-      sheetSpanishPron = result.spanishPronunciation || '';
-      sheetMeaning = result.contextualExplanation || '';
-      sheetExample = result.exampleUsage || '';
-      wordTitle.textContent = sheetWord;
-      wordSpeak.setAttribute('aria-label', `Escuchar ${sheetWord}`);
-      const pos = result.partOfSpeech || 'palabra';
-      const pronHint = sheetSpanishPron ? ` · «${sheetSpanishPron}»` : '';
-      wordMeta.textContent = `${sheetPhonetic}${pronHint} · ${pos}`;
-      wordBody.textContent = sheetMeaning;
-      wordExample.textContent = sheetExample;
-      wordRetry.hidden = !result.offline;
-      wordExplainReady = Boolean(sheetMeaning);
-      wordPractice.disabled = !wordExplainReady;
-    } catch (err) {
-      if (unmounted || reqId !== explainReqSeq) return;
-      console.warn('Explicar palabra falló:', err?.message || err);
-      wordMeta.textContent = `/${word.toLowerCase()}/`;
-      wordBody.textContent =
-        err?.message === 'NO_KEY'
-          ? 'No hay clave de API configurada. Ve a Ajustes para añadirla.'
-          : 'No pude consultar el significado ahora.';
-      wordExample.textContent = '';
-      wordRetry.hidden = err?.message === 'NO_KEY';
-    }
-  }
+  const wordSheet = createWordSheet(container, {
+    ensureAiPermission,
+    getSituationTitle: () => situationTitle,
+    syncMicButton,
+    onPracticeWord: (word) => {
+      if (!practiceWords.some((w) => w.toLowerCase() === word.toLowerCase())) {
+        practiceWords = [...practiceWords, word].slice(-4);
+      }
+      renderSrsTargetBar();
+      ensureAiPermission(async () => {
+        if (live.active && live.ready) {
+          await live.requestPracticeWords([word]);
+        } else {
+          await startLive({ forceGreeting: history.length === 0 });
+          if (live.ready && history.length > 0) {
+            await live.requestPracticeWords([word]);
+          }
+        }
+      });
+    },
+  });
 
-  chatScroll.addEventListener('click', async (e) => {
+  chatScroll.addEventListener('click', (e) => {
     const tok = e.target.closest('.word-tap');
     if (!tok) return;
     const word = tok.textContent.trim();
     const sentence = tok.closest('.bubble')?.querySelector('.bubble__text')?.textContent?.trim() ?? '';
     if (!word || word.length < 2) return;
-    sheetWord = word;
-    sheetSentence = sentence;
-    wordTitle.textContent = word;
-    wordSpeak.disabled = false;
-    wordBackdrop.hidden = false;
-    await loadWordExplain({ force: false });
-  });
-
-  wordRetry.addEventListener('click', async () => {
-    clearExplainCache(sheetWord, sheetSentence);
-    await loadWordExplain({ force: true });
-  });
-
-  wordSpeak.addEventListener('click', async () => {
-    const word = sheetWord || wordTitle.textContent.trim();
-    if (!word) return;
-    ensureAiPermission(async () => {
-      wordSpeak.disabled = true;
-      wordSpeak.setAttribute('aria-busy', 'true');
-      try {
-        let ok = false;
-        try {
-          ok = await pronounceWithLive(word);
-        } catch (e) {
-          console.warn('Live pronounce:', e?.message || e);
-        }
-        if (!ok) await speakWordBrowser(word);
-      } finally {
-        wordSpeak.disabled = false;
-        wordSpeak.removeAttribute('aria-busy');
-        syncMicButton();
-      }
-    });
-  });
-
-  wordPractice.addEventListener('click', async () => {
-    if (!wordExplainReady) return;
-    const word = (sheetWord || wordTitle.textContent || '').trim();
-    const meaningSnap = sheetMeaning.trim().slice(0, 120);
-    const quoteSnap = (sheetExample || sheetSentence || '').trim().slice(0, 140);
-    wordBackdrop.hidden = true;
-    if (!word) return;
-    if (!practiceWords.some((w) => w.toLowerCase() === word.toLowerCase())) {
-      practiceWords = [...practiceWords, word].slice(-4);
-    }
-    renderSrsTargetBar();
-
-    // Registrar en libreta SRS (Etapa 0 si es nueva) manteniendo sincronizado live._session.vocabList
-    if (meaningSnap) {
-      try {
-        await live.upsertVocabPiece(
-          {
-            lemma: word.toLowerCase(),
-            heardForm: word,
-            quote: quoteSnap || word,
-            meaning: meaningSnap,
-            phonetic: sheetPhonetic,
-            spanishPronunciation: sheetSpanishPron,
-          },
-          { isIndependent: false, situation: situationTitle || 'general', isLapse: false }
-        );
-      } catch (_) {}
-    }
-
-    ensureAiPermission(async () => {
-      if (live.active && live.ready) {
-        await live.requestPracticeWords([word]);
-      } else {
-        await startLive({ forceGreeting: history.length === 0 });
-        if (live.ready && history.length > 0) {
-          await live.requestPracticeWords([word]);
-        }
-      }
-    });
-  });
-
-  wordClose.addEventListener('click', () => {
-    wordBackdrop.hidden = true;
-  });
-  wordBackdrop.addEventListener('click', (e) => {
-    if (e.target === wordBackdrop) wordBackdrop.hidden = true;
+    wordSheet.open(word, sentence);
   });
 
   // ── Permiso de IA ─────────────────────────────────────────────────────
@@ -858,7 +728,7 @@ export async function mountCharla(container, { navigate }) {
       });
       if (final) currentTutorBubbleId = null;
     } else if (role === 'user') {
-      helpCard.hidden = true;
+      helpPanel.hide();
       if (turnId) currentUserBubbleId = turnId;
       else if (!currentUserBubbleId) currentUserBubbleId = `live_u_${Date.now()}`;
       upsertBubble('user', full, { id: currentUserBubbleId, final: !!final });
@@ -1143,7 +1013,7 @@ export async function mountCharla(container, { navigate }) {
       textInput.value = '';
       typeRow.hidden = true;
       btnType.classList.remove('btn-circle-lg--active');
-      helpCard.hidden = true;
+      helpPanel.hide();
 
       try {
         const historyBefore = history.slice();
@@ -1198,69 +1068,22 @@ export async function mountCharla(container, { navigate }) {
     }
   });
 
-  // ── Panel inline "UNA AYUDA" (frase más simple + arranques tocables) ─
-  function renderStarterPills(starters) {
-    helpStarters.innerHTML = '';
-    for (const s of starters) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'help-starter-pill';
-      btn.textContent = s;
-      btn.addEventListener('click', () => {
-        const prefix = s.replace(/…|\.\.\.$/g, '').trim() + ' ';
-        typeRow.hidden = false;
-        btnType.classList.add('btn-circle-lg--active');
-        textInput.value = prefix;
-        textInput.focus();
-        textInput.setSelectionRange(prefix.length, prefix.length);
-      });
-      helpStarters.appendChild(btn);
-    }
-  }
-
-  helpClose.addEventListener('click', () => {
-    helpCard.hidden = true;
-  });
-
-  btnHelp.addEventListener('click', async () => {
-    if (!helpCard.hidden) {
-      helpCard.hidden = true;
-      return;
-    }
-    usedHelpInTurn = true;
-    const lastTutor = [...history].reverse().find((t) => t.speaker === 'tutor');
-    const lastLine = lastTutor?.text || 'What do you usually do to relax after a long day?';
-
-    // Mostrar el panel de inmediato con arranques rápidos contextuales
-    const quickStarters = deriveQuickStarters(lastLine);
-    helpSimpleText.textContent = 'Simplificando la pregunta…';
-    helpSimpleSub.hidden = true;
-    renderStarterPills(quickStarters);
-    helpCard.hidden = false;
-    chatScroll.scrollTop = chatScroll.scrollHeight;
-
-    try {
-      const hasPerm = (await getSetting('aiPermission')) === 'granted';
-      const result = await apiRequestHelp({ lastTutorSpeech: lastLine });
-      helpSimpleText.textContent = result.tutorSpeech || 'What do you do to relax?';
-      if (result.subtitleTranslation && meaningVisible) {
-        helpSimpleSub.textContent = result.subtitleTranslation;
-        helpSimpleSub.hidden = false;
-      }
-      if (Array.isArray(result.starters) && result.starters.length) {
-        renderStarterPills(result.starters);
-      }
-      // Si la sesión de voz Live está activa, pedirle también que reformule en voz
-      if (hasPerm && live.active && live.ready && !live.speaking) {
-        live.sendText(
-          'Say the last idea again in one simpler short English sentence, then wait. Do not read this note aloud.',
-          true
-        );
-      }
-    } catch (err) {
-      helpSimpleText.textContent = 'What do you do to relax?';
-      console.warn('Help error:', err);
-    }
+  // ── Panel inline "UNA AYUDA" ─────────────────────────────────────────
+  const helpPanel = createHelpPanel(container, {
+    getLastTutorLine: () => {
+      const lastTutor = [...history].reverse().find((t) => t.speaker === 'tutor');
+      return lastTutor?.text || 'What do you usually do to relax after a long day?';
+    },
+    isMeaningVisible: () => meaningVisible,
+    onUsedHelp: () => { usedHelpInTurn = true; },
+    onSelectStarter: (prefix) => {
+      typeRow.hidden = false;
+      btnType.classList.add('btn-circle-lg--active');
+      textInput.value = prefix;
+      textInput.focus();
+      textInput.setSelectionRange(prefix.length, prefix.length);
+    },
+    scrollToBottom: () => { chatScroll.scrollTop = chatScroll.scrollHeight; },
   });
 
   // ── Botón Nueva charla (+) ───────────────────────────────────────────
@@ -1275,7 +1098,7 @@ export async function mountCharla(container, { navigate }) {
   });
   btnConfirmNew.addEventListener('click', async () => {
     confirmNewBackdrop.hidden = true;
-    helpCard.hidden = true;
+    helpPanel.hide();
     if (history.length > 1) {
       await saveSession({ createdAt: Date.now(), turns: history.slice(-100) });
     }
@@ -1354,7 +1177,6 @@ export async function mountCharla(container, { navigate }) {
 
   // Unmount: NO matar Live; solo desuscribir eventos de vista
   return () => {
-    unmounted = true;
     live.removeEventListener('started', onStarted);
     live.removeEventListener('stopped', onStopped);
     live.removeEventListener('listening', onListening);
@@ -1366,7 +1188,7 @@ export async function mountCharla(container, { navigate }) {
     live.removeEventListener('needSubtitle', onNeedSubtitle);
     live.removeEventListener('error', onError);
     live.removeEventListener('situation', onSituation);
-    wordBackdrop.hidden = true;
+    wordSheet.destroy();
     aiPermBackdrop.hidden = true;
     confirmNewBackdrop.hidden = true;
   };

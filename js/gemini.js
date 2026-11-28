@@ -6,7 +6,7 @@
  *  - Voz: gemini-3.8-live (live.js)
  * La clave se lee desde IDB (cifrada con crypto.subtle).
  */
-import { getSetting, setSetting } from './db.js?v=39';
+import { getSetting, setSetting } from './db.js?v=41';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 /** Clave local opcional (nunca en el repo; soporta formatos AQ.* y AIza*). */

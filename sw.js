@@ -2,7 +2,7 @@
    Estrategia: network-first; cache solo sin conexion.
    Subir CACHE_NAME en cada publicacion.
 */
-const CACHE_NAME = 'hablame-v39';
+const CACHE_NAME = 'hablame-v41';
 
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'SKIP_WAITING') self.skipWaiting();
@@ -22,6 +22,7 @@ const PRECACHE = [
   './js/live.js',
   './js/live-audio.js',
   './js/live-pronounce.js',
+  './js/pcm-worklet.js',
   './js/situations.js',
   './js/theme.js',
   './js/tts.js',
@@ -30,6 +31,8 @@ const PRECACHE = [
   './js/learning.js',
   './js/views/bienvenida.js',
   './js/views/charla.js',
+  './js/views/charla-word-sheet.js',
+  './js/views/charla-help.js',
   './js/views/temas.js',
   './js/views/palabras.js',
   './js/views/ajustes.js',
@@ -37,6 +40,11 @@ const PRECACHE = [
   './icons/icon-512.png',
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
+  './icons/icon-monochrome-512.png',
+  './icons/apple-touch-icon.png',
+  './icons/favicon.svg',
+  './icons/favicon-32.png',
+  './favicon.ico',
 ];
 
 self.addEventListener('install', (e) => {

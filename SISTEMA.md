@@ -1,6 +1,6 @@
 # SISTEMA — Háblame PWA
 
-Última actualización: 2026-11-01
+Última actualización: 2026-11-28
 
 ## Qué hace la app
 
@@ -17,13 +17,14 @@ Háblame es un compañero de conversación de inglés para el teléfono. El tuto
 
 | Pieza | Valor |
 |---|---|
-| Servicio | `js/live.js` (singleton: WS, mic, PCM, tools) |
-| Vista | `js/views/charla.js` solo dibuja y escucha eventos |
+| Servicio | `js/live.js` (singleton: WS, mic, PCM, tools) + `js/live-audio.js` (setup/player PCM16) |
+| Vista | `js/views/charla.js` + `charla-word-sheet.js` + `charla-help.js` (solo dibujan y escuchan eventos) |
+| Situaciones | `js/situations.js` (fuente única para Temas y Live) |
 | Modelo | `models/gemini-3.8-live` |
 | Endpoint | `wss://…/v1beta.GenerativeService.BidiGenerateContent?key=` |
 | Voz | Aoede |
 | Audio salida | PCM16 24 kHz |
-| Audio entrada | PCM16 16 kHz desde el micrófono |
+| Audio entrada | PCM16 16 kHz vía `AudioWorkletNode` (`js/pcm-worklet.js`, respaldo `ScriptProcessorNode`) |
 | thinkingConfig | no se envía |
 | UI de texto Live | solo `outputTranscription.text` (nunca `part.text`) |
 | Clave | `settings.apiKey` cifrada en IndexedDB (Ajustes / bienvenida) |
@@ -31,7 +32,7 @@ Háblame es un compañero de conversación de inglés para el teléfono. El tuto
 
 ### Eventos UI (`live`)
 
-`started` · `stopped` · `listening` · `speaking` · `transcript` · `needSubtitle` · `error` · `tool` · `situation`
+`started` · `stopped` · `listening` · `speaking` · `thinking` · `idleTick` · `transcript` · `needSubtitle` · `error` · `tool` · `situation`
 
 Banner: Apagado / Escuchando / Respondiendo.
 
@@ -66,7 +67,7 @@ Basada en la curva de olvido de ley de potencia (Wickelgren 1974 / FSRS) y princ
   $$R(t, S) = \left(1 + \frac{19}{81}\frac{t}{S}\right)^{-0.5}$$
   Cuando $t = S$, $R = 0.90$ (umbral óptimo de dificultad deseable de Bjork).
 - **Guardia contra práctica masiva (Spacing vs. Massed Practice)**: repetir una palabra varias veces en la misma sesión actualiza su timestamp pero aplica ganancia mínima a $S$, evitando inflar artificialmente la etapa hasta que ocurra una recuperación espaciada real.
-- **Recuperación activa vs. asistida (Generation Effect)**: el uso independiente (`wasIndependent: true`) multiplica la ganancia de estabilidad $S$ y reduce la dificultad $D \in [1, 10]$; para alcanzar la etapa `Estable (3)` se exige al menos una producción independiente (`everIndependent: true`) y $S \ge 14$ días.
+- **Recuperación activa vs. asistida (Generation Effect)**: el uso independiente (`wasIndependent: true`) multiplica la ganancia de estabilidad $S$ y reduce la dificultad $D \in [1, 10]$; para alcanzar la etapa `Estable (3)` se exige al menos una producción independiente (`everIndependent: true`), $\ge 3$ días distintos, $\ge 2$ contextos, $S \ge 11$ días y $R \ge 0.78$.
 - **Diversidad contextual (Transfer-Appropriate Processing)**: usar una palabra en una situación distinta (`situationId` en `contextsUsed`) otorga un bono del $+25\%$ de estabilidad.
 - **Rastreo determinista en vivo (`_autoCheckSrsInUserTurn`)**: además del tool `guardar_palabra`, al cerrarse el turno del usuario en `js/live.js` se verifica determinísticamente si produjo alguna palabra objetivo o pendiente de repaso, garantizando el avance de memoria y emitiendo el chip de recompensa (`+1 palabra` o `Memoria ↑`).
 
@@ -87,7 +88,7 @@ Base de datos: **IndexedDB** `hablame_v1` (un solo módulo `js/db.js`).
 | `profile` | `"targetLanguageId"` | — | Perfil pedagógico (`en`) |
 | `vocabulary` | `id` | `languageId`, `lemma` | Vocabulario con etapas |
 | `settings` | `key` | — | Ajustes, permiso, sesión activa, clave |
-| `sessions` | `id` (auto) | `createdAt` | Historial archivado |
+| `sessions` | `id` (auto) | `createdAt` | Historial archivado (poda automática a 20) |
 
 ### Claves de settings
 
@@ -95,12 +96,15 @@ Base de datos: **IndexedDB** `hablame_v1` (un solo módulo `js/db.js`).
 |---|---|---|---|
 | `apiKey` | string cifrado (PBKDF2 + AES-GCM) | `null` | Clave Gemini (nunca en el repo) |
 | `aiPermission` | `"granted"` \| `"withdrawn"` | `"withdrawn"` | Consentimiento voz/texto → Gemini |
+| `uiTheme` | `"crema"` \| `"tinta"` | `"tinta"` | Tema visual elegido en Ajustes |
 | `minuteLimit` | number | 10 | Límite de minutos por sesión |
 | `interests` | string | `""` | Temas de interés |
 | `onboardingDone` | boolean | false | Bienvenida completada |
 | `activeSession` | object | `null` | Charla visible (recargar no la pierde) |
 | `voiceMs` | number | 0 | Tiempo de voz acumulado |
 | `searches` | number | 0 | Contador de consultas de actualidad |
+| `ls_migrated` | boolean | false | Flag interno de migración `localStorage` |
+| `starter_vocab_seeded_v37` | boolean | false | Flag interno de vocabulario inicial |
 
 ## Rutas (hash router)
 
@@ -116,7 +120,7 @@ Base de datos: **IndexedDB** `hablame_v1` (un solo módulo `js/db.js`).
 
 1. Menú contextual desactivado salvo `.selectable`; sin drag de vínculos; scroll con `touch-action: pan-y` y `overscroll-behavior: contain`.
 2. Controles custom (pills, steppers); sin `<select>` nativo de Android.
-3. Service Worker **red-primero**; caché `hablame-v39` (`updateViaCache: 'none'`, reload al activar). Imports JS con `?v=39` en cadena (gemini/live/db).
+3. Service Worker **red-primero**; caché `hablame-v41` (`updateViaCache: 'none'`, reload al activar). Imports JS con `?v=41` en cadena (gemini/live/db).
    - Cabecera: solo wordmark «Háblame» (sin icono).
    - Iconos PWA: `icons/icon-*.png` con `purpose: any`; `icons/icon-maskable-*.png` con `purpose: maskable` (pájaro al 52 % en zona segura). Apple: `icon-512` a sangre. Tras cambiar iconos hay que borrar el acceso directo e instalar de nuevo.
    - Marca: `assets/logo.png` (bienvenida); fuentes en `assets/brand/`.
