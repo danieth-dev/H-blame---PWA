@@ -1,4 +1,4 @@
-/**
+﻿/**
  * live.js — Servicio Gemini Live (singleton)
  * Posee WebSocket, micrófono, reproducción PCM y tool-calling.
  * La vista solo escucha eventos: started/stopped/listening/speaking/thinking/idleTick/transcript/needSubtitle/error/tool/situation
@@ -14,8 +14,8 @@ import {
   getAllVocabulary,
   putVocab,
   putVocabBatch,
-} from './db.js?v=44';
-import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord } from './gemini.js?v=44';
+} from './db.js?v=45';
+import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord } from './gemini.js?v=45';
 import {
   getDefaultProfile,
   applyProfileTurn,
@@ -23,10 +23,10 @@ import {
   getOverdueVocabulary,
   detectUsedVocabularyInTurn,
   LEVEL_DESCRIPTIONS,
-} from './pedagogy.js?v=44';
-import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=44';
-import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=44';
-import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=44';
+} from './pedagogy.js?v=45';
+import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=45';
+import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=45';
+import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=45';
 
 const LANG = 'en';
 const INPUT_RATE = 16000;
@@ -404,18 +404,12 @@ class LiveService extends EventTarget {
     return ok;
   }
 
-  /** Pide al tutor que invite a practicar una o varias palabras en el próximo turno. */
+  /** Actualiza las palabras activas para practicar en la sesión. */
   async requestPracticeWords(words) {
     const list = (Array.isArray(words) ? words : [words]).map((w) => String(w || '').trim()).filter(Boolean);
     if (!list.length) return false;
     this._session.practiceWords = list;
-    if (this.ready) {
-      return this.sendText(
-        `Private note — do not read aloud: In your very next short English question, naturally invite the learner to use ${list.length === 1 ? `the word "${list[0]}"` : `one of these words: ${list.join(', ')}`}. Keep it to one or two short sentences and one question.`,
-        true
-      );
-    }
-    return false;
+    return true;
   }
 
   setMeaningVisible(v) {
@@ -786,7 +780,7 @@ class LiveService extends EventTarget {
     let usedWorklet = false;
     if (this._micCtx.audioWorklet) {
       try {
-        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=44');
+        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=45');
         const worklet = new AudioWorkletNode(this._micCtx, 'pcm-capture-processor');
         worklet.port.onmessage = (ev) => {
           if (ev.data instanceof ArrayBuffer) this._sendPcmBytes(new Uint8Array(ev.data));

@@ -1,9 +1,9 @@
-/**
+﻿/**
  * views/charla-help.js — Subcontrolador del panel inline "UNA AYUDA" en Charla.
  */
-import { getSetting } from '../db.js?v=44';
-import { apiRequestHelp, deriveQuickStarters } from '../gemini.js?v=44';
-import { live } from '../live.js?v=44';
+import { getSetting } from '../db.js?v=45';
+import { apiRequestHelp, deriveQuickStarters } from '../gemini.js?v=45';
+import { live } from '../live.js?v=45';
 
 export function createHelpPanel(
   container,
@@ -72,12 +72,6 @@ export function createHelpPanel(
       }
       if (Array.isArray(result.starters) && result.starters.length) {
         renderStarters(result.starters);
-      }
-      if (hasPerm && live.active && live.ready && !live.speaking) {
-        live.sendText(
-          'Say the last idea again in one simpler short English sentence, then wait. Do not read this note aloud.',
-          true
-        );
       }
     } catch (err) {
       if (reqId !== reqSeq || card.hidden) return;

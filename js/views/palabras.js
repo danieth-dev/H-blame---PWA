@@ -1,8 +1,8 @@
-/**
+﻿/**
  * views/palabras.js — Libreta de palabras + bloque "Tu inglés hoy" (Rediseño UX IA)
  * Tarjetas interactivas con pronunciación (Aoede + fallback TTS) y "Practicar en charla".
  */
-import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=44';
+import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=45';
 import {
   applyVocabularyDecay,
   getDefaultProfile,
@@ -11,11 +11,11 @@ import {
   getTodayDateStr,
   addDaysToDate,
   pickReviewLemmas,
-} from '../pedagogy.js?v=44';
-import { pronounceWithLive } from '../live-pronounce.js?v=44';
-import { speakWordBrowser } from '../tts.js?v=44';
-import { getLocalPhonetics, apiExplainWord } from '../gemini.js?v=44';
-import { icon } from '../icons.js?v=44';
+} from '../pedagogy.js?v=45';
+import { pronounceWithLive } from '../live-pronounce.js?v=45';
+import { speakWordBrowser } from '../tts.js?v=45';
+import { getLocalPhonetics, apiExplainWord } from '../gemini.js?v=45';
+import { icon } from '../icons.js?v=45';
 
 const STAGE_LABEL = ['Nueva', 'Frágil', 'Creciendo', 'Estable'];
 

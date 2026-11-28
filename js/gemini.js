@@ -1,4 +1,4 @@
-/**
+﻿/**
  * gemini.js — Llamadas directas a Gemini API desde el cliente.
  * Teléfono / free tier:
  *  - Ligero (subtítulos, explicar): Flash-Lite → Flash
@@ -6,7 +6,7 @@
  *  - Voz: gemini-3.8-live (live.js)
  * La clave se lee desde IDB (cifrada con crypto.subtle).
  */
-import { getSetting, setSetting } from './db.js?v=44';
+import { getSetting, setSetting } from './db.js?v=45';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 /** Clave local opcional (nunca en el repo; soporta formatos AQ.* y AIza*). */

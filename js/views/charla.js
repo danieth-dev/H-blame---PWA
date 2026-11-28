@@ -1,4 +1,4 @@
-/**
+﻿/**
  * views/charla.js — Vista de conversación (Rediseño UX IA: Gemini Live + Flash)
  *
  * Incluye:
@@ -16,21 +16,21 @@ import {
   saveSession,
   getProfile,
   getAllVocabulary,
-} from '../db.js?v=44';
+} from '../db.js?v=45';
 import {
   apiSendTurn,
   apiSubtitle,
-} from '../gemini.js?v=44';
-import { pacingInstruction } from '../learning.js?v=44';
+} from '../gemini.js?v=45';
+import { pacingInstruction } from '../learning.js?v=45';
 import {
   getDefaultProfile,
   getOverdueVocabulary,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=44';
-import { live } from '../live.js?v=44';
-import { icon, setBtnIconLabel } from '../icons.js?v=44';
-import { createWordSheet } from './charla-word-sheet.js?v=44';
-import { createHelpPanel } from './charla-help.js?v=44';
+} from '../pedagogy.js?v=45';
+import { live } from '../live.js?v=45';
+import { icon, setBtnIconLabel } from '../icons.js?v=45';
+import { createWordSheet } from './charla-word-sheet.js?v=45';
+import { createHelpPanel } from './charla-help.js?v=45';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -665,7 +665,10 @@ export async function mountCharla(container, { navigate }) {
 
     const hist = Array.isArray(historyForLive) ? historyForLive : history;
     btnMic.disabled = true;
-    if (!live.active) setVoiceState('thinking', 'Conectando…');
+    if (!live.active) {
+      setVoiceState('thinking', 'Conectando…');
+      if (!hist.length) setTypingBubble(true);
+    }
     try {
       await live.start({
         situation,
@@ -947,7 +950,10 @@ export async function mountCharla(container, { navigate }) {
   btnType.addEventListener('click', () => {
     typeRow.hidden = !typeRow.hidden;
     btnType.classList.toggle('btn-circle-lg--active', !typeRow.hidden);
-    if (!typeRow.hidden) textInput.focus();
+    if (!typeRow.hidden) {
+      textInput.focus();
+      scrollToBottom(true);
+    }
     syncIdlePause();
   });
 

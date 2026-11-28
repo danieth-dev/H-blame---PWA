@@ -1,4 +1,4 @@
-/**
+﻿/**
  * pedagogy.js — Motor pedagógico y Repetición Espaciada Científica (FSRS-lite + SLA)
  * Lógica pura; sin efectos de lado, sin acceso directo a DB.
  *
@@ -16,7 +16,7 @@
  *     Solo la producción independiente expande S de forma exponencial; el uso asistido
  *     refuerza la huella inicial y un lapso recalibra D (dificultad) y acorta S.
  */
-import { normalizeSpaces, matchWholeTerm } from './learning.js?v=44';
+import { normalizeSpaces, matchWholeTerm } from './learning.js?v=45';
 
 export function getTodayDateStr(now = new Date()) {
   const y = now.getFullYear();
