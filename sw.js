@@ -2,7 +2,7 @@
    Estrategia: network-first; cache solo sin conexion.
    Subir CACHE_NAME en cada publicacion.
 */
-const CACHE_NAME = 'hablame-v38';
+const CACHE_NAME = 'hablame-v39';
 
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'SKIP_WAITING') self.skipWaiting();
@@ -20,7 +20,9 @@ const PRECACHE = [
   './js/db.js',
   './js/gemini.js',
   './js/live.js',
+  './js/live-audio.js',
   './js/live-pronounce.js',
+  './js/situations.js',
   './js/theme.js',
   './js/tts.js',
   './js/icons.js',
@@ -31,17 +33,15 @@ const PRECACHE = [
   './js/views/temas.js',
   './js/views/palabras.js',
   './js/views/ajustes.js',
-  './assets/logo.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
-  './assets/brand/turpial.svg',
 ];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches.open(CACHE_NAME).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((c) => c.addAll(PRECACHE))
   );
 });
 
@@ -61,10 +61,25 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
+        if (res && res.ok && res.status === 200 && res.type === 'basic') {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(e.request, clone)).catch(() => {});
+        }
         return res;
       })
-      .catch(() => caches.match(e.request))
+      .catch(async () => {
+        const hit =
+          (await caches.match(e.request)) ||
+          (await caches.match(e.request, { ignoreSearch: true })) ||
+          (e.request.mode === 'navigate' ? await caches.match('./index.html') : null);
+        return (
+          hit ||
+          new Response('Sin conexión', {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          })
+        );
+      })
   );
 });

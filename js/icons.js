@@ -32,7 +32,6 @@ export const icon = {
       o
     ),
   close: (o) => svg('<path d="M18 6 6 18M6 6l12 12"/>', o),
-  check: (o) => svg('<path d="M5 12.5 10 17l9-11"/>', o),
   book: (o) =>
     svg(
       '<path d="M6 4h12v16H6zM6 17h12"/>',

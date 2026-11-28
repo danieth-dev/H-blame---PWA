@@ -2,10 +2,8 @@
 
 export const MAX_WORDS_PER_TURN    = 6;
 export const WORD_REPEAT_WINDOW_MS = 90_000;
-export const DAY_MS                = 86_400_000;
 export const CHECK_IN_MS           = 15_000;
 export const IDLE_CLOSE_MS         = 30_000;
-const DEFAULT_STAGE_STABILITY      = [0.8, 1.8, 6.0, 18.0];
 
 export function normalizeSpaces(text) {
   return String(text || '').normalize('NFKC').replace(/\s+/g, ' ').trim();
@@ -17,19 +15,30 @@ export function containsExactFragment(userText, quote) {
   return normalizeSpaces(userText).toLowerCase().includes(fragment.toLowerCase());
 }
 
+function escapeRegex(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function matchWholeTerm(haystack, term) {
+  const cleanHaystack = normalizeSpaces(haystack).toLowerCase();
+  const cleanTerm = normalizeSpaces(term).toLowerCase();
+  if (!cleanHaystack || !cleanTerm) return -1;
+  const re = new RegExp(`(^|[^a-z0-9'\\-])(${escapeRegex(cleanTerm)})(?=$|[^a-z0-9'\\-])`);
+  const m = re.exec(cleanHaystack);
+  return m ? m.index + m[1].length : -1;
+}
+
 export function formInsideQuote(quote, form) {
-  const needle = normalizeSpaces(form).toLowerCase();
-  if (!needle) return false;
-  return normalizeSpaces(quote).toLowerCase().includes(needle);
+  return matchWholeTerm(quote, form) >= 0;
 }
 
 function tutorSaidForm(lines, form, userAt) {
-  const needle = normalizeSpaces(form).toLowerCase();
+  const needle = normalizeSpaces(form);
   if (!needle) return false;
   return (lines || []).some((line) => {
     if (line.at > userAt) return false;
     if (userAt - line.at >= WORD_REPEAT_WINDOW_MS) return false;
-    return normalizeSpaces(line.text).toLowerCase().includes(needle);
+    return matchWholeTerm(line.text, needle) >= 0;
   });
 }
 
@@ -64,28 +73,6 @@ export function acceptWords({ userText, words, meaningVisible, typed, userAt, tu
     accepted.push({ lemma, form, quote, meaning, confidence, language, kind });
   }
   return accepted;
-}
-
-/**
- * Devuelve hasta `limit` lemas pendientes ordenados por menor recuperabilidad R(t, S)
- * según la curva de olvido FSRS: R(t, S) = (1 + (19/81) * (t / S))^(-0.5)
- */
-export function overdueLemmas(words, now = Date.now(), limit = 5) {
-  if (!Array.isArray(words) || !words.length) return [];
-  const scored = [];
-  for (const w of words) {
-    const stage = Number.isInteger(w.bars) ? w.bars : (Number.isInteger(w.stage) ? w.stage : 0);
-    const last = w.lastUsedAt ?? (w.lastUsedDate ? Date.parse(w.lastUsedDate) : null);
-    if (last == null || Number.isNaN(last)) continue;
-    const stabilityDays = Math.max(0.5, Number(w.stability) || DEFAULT_STAGE_STABILITY[Math.min(stage, 3)] || 1);
-    const elapsedDays = Math.max(0, (now - last) / DAY_MS);
-    const r = Math.pow(1 + (19 / 81) * (elapsedDays / stabilityDays), -0.5);
-    if (elapsedDays >= stabilityDays * 0.85 || r <= 0.91 || stage === 0) {
-      scored.push({ lemma: w.lemma, r });
-    }
-  }
-  scored.sort((a, b) => a.r - b.r);
-  return scored.slice(0, limit).map((item) => item.lemma);
 }
 
 export function advanceIdle(clock, elapsedMs, active) {

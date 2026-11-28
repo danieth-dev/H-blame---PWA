@@ -33,7 +33,7 @@ Los temas son situaciones en inglés: un café, el fin de semana, de compras, un
 - Lengua meta fija: inglés, id `en`, variedad International. El saludo fijo es Hi!. El significado por defecto es español, ¡Hola!.
 - No hay noruego, francés, alemán, italiano, portugués, mandarín ni español como lengua que se aprende.
 - Las seis exigencias valoran el inglés de verdad y no se anuncian como nivel: fragmentos y presentaciones; preguntas cotidianas y presente; relatos, pasado y planes; razones, present perfect y conectores; matiz, modismos y registro; conversación flexible y con tacto.
-- La clave de Gemini vive en el servidor, a nombre de quien opera la app. Cada conversación la factura Google.
+- Quien usa la app escribe su propia clave de Gemini. La app la guarda cifrada en su dispositivo y llama a Google de forma directa. Cada conversación la factura Google con esa clave.
 - Partes del software adaptan Mural. El aviso está en `NOTICE`: Copyright (c) 2026 Hackmamba, licencia MIT. Tiene que viajar con lo que se publique.
 - Precio, tiendas y política de privacidad publicada: no decididos.
 

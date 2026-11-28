@@ -2,14 +2,15 @@
  * views/ajustes.js — Pantalla de ajustes (Rediseño UX IA)
  * Apariencia Crema/Tinta, clave cifrada, interruptor de permiso, minutos, intereses, uso y licencia Mural.
  */
-import { getSetting, setSetting } from '../db.js?v=38';
-import { encryptApiKey } from '../gemini.js?v=38';
+import { getSetting, setSetting } from '../db.js?v=39';
+import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=39';
+import { live } from '../live.js?v=39';
 import {
   THEME_CREMA,
   THEME_TINTA,
   normalizeTheme,
   saveTheme,
-} from '../theme.js?v=38';
+} from '../theme.js?v=39';
 
 export async function mountAjustes(container) {
   container.innerHTML = `
@@ -193,7 +194,7 @@ SOFTWARE.</pre>
   ]);
 
   minuteLimit = minuteLimit ?? 10;
-  aiPermission = aiPermission ?? 'granted';
+  aiPermission = aiPermission === 'granted' ? 'granted' : 'withdrawn';
   let currentTheme = normalizeTheme(
     uiTheme || document.documentElement.getAttribute('data-theme')
   );
@@ -202,11 +203,6 @@ SOFTWARE.</pre>
     keyInput.placeholder = '(guardada)';
   }
 
-  // Limpiar valor antiguo de prueba si era "Sexo"
-  if (typeof interests === 'string' && /^sexo$/i.test(interests.trim())) {
-    interests = '';
-    await setSetting('interests', '');
-  }
   interestsInput.value = interests ?? '';
   voiceMsEl.textContent = formatVoiceTime(voiceMs ?? 0);
 
@@ -238,6 +234,9 @@ SOFTWARE.</pre>
     aiPermission = aiPermission === 'granted' ? 'withdrawn' : 'granted';
     await setSetting('aiPermission', aiPermission);
     updateAiUi();
+    if (aiPermission !== 'granted' && live.active) {
+      await live.stop('permission_revoked');
+    }
   });
 
   function updateMinUi(val) {
@@ -256,23 +255,35 @@ SOFTWARE.</pre>
     });
   });
 
-  container.querySelector('#btn-save-key').addEventListener('click', async () => {
-    const raw = keyInput.value.trim();
+  const btnSaveKey = container.querySelector('#btn-save-key');
+  btnSaveKey.addEventListener('click', async () => {
+    const raw = normalizeApiKey(keyInput.value);
     keyMsg.hidden = false;
     if (!raw) {
       keyMsg.textContent = 'Escribe tu clave de API primero.';
       return;
     }
-    const cipher = await encryptApiKey(raw);
-    await setSetting('apiKey', cipher);
-    keyInput.value = '';
-    keyInput.placeholder = '(guardada)';
-    keyMsg.textContent = 'Clave guardada y cifrada.';
-    setTimeout(() => { keyMsg.hidden = true; }, 2400);
+    btnSaveKey.disabled = true;
+    try {
+      const cipher = await encryptApiKey(raw);
+      await setSetting('apiKey', cipher);
+      keyInput.value = '';
+      keyInput.placeholder = '(guardada)';
+      keyMsg.textContent = 'Clave guardada y cifrada.';
+    } catch (e) {
+      console.warn('Error cifrando clave:', e);
+      keyMsg.textContent = 'No se pudo cifrar la clave en este origen (requiere HTTPS o localhost).';
+    } finally {
+      btnSaveKey.disabled = false;
+      setTimeout(() => { keyMsg.hidden = true; }, 2400);
+    }
   });
 
   container.querySelector('#btn-clear-key').addEventListener('click', async () => {
     await setSetting('apiKey', null);
+    if (live.active) {
+      await live.stop('key_cleared');
+    }
     keyInput.value = '';
     keyInput.placeholder = 'Pega tu clave aquí';
     keyMsg.hidden = false;

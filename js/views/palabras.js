@@ -2,20 +2,68 @@
  * views/palabras.js — Libreta de palabras + bloque "Tu inglés hoy" (Rediseño UX IA)
  * Tarjetas interactivas con pronunciación (Aoede + fallback TTS) y "Practicar en charla".
  */
-import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=38';
+import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=39';
 import {
   applyVocabularyDecay,
-  getOverdueVocabulary,
   getDefaultProfile,
   formatMemoryScheduleHint,
   getMemorySummary,
-} from '../pedagogy.js?v=38';
-import { pronounceWithLive } from '../live-pronounce.js?v=38';
-import { speakWordBrowser } from '../tts.js?v=38';
-import { getLocalPhonetics } from '../gemini.js?v=38';
-import { icon } from '../icons.js?v=38';
+  getTodayDateStr,
+  addDaysToDate,
+  pickReviewLemmas,
+} from '../pedagogy.js?v=39';
+import { pronounceWithLive } from '../live-pronounce.js?v=39';
+import { speakWordBrowser } from '../tts.js?v=39';
+import { getLocalPhonetics } from '../gemini.js?v=39';
+import { icon } from '../icons.js?v=39';
 
 const STAGE_LABEL = ['Nueva', 'Frágil', 'Creciendo', 'Estable'];
+
+function buildStarterVocabulary() {
+  const now = Date.now();
+  const today = getTodayDateStr(new Date(now));
+  const yesterday = getTodayDateStr(new Date(now - 86_400_000));
+  const threeDaysAgo = getTodayDateStr(new Date(now - 3 * 86_400_000));
+  const makeSeed = (lemma, opts) => ({
+    id: `seed_${lemma}`,
+    languageId: 'en',
+    lemma,
+    heardForm: lemma,
+    retrievability: 1,
+    lapsesCount: 0,
+    dueDate: today,
+    hadLapse: false,
+    pendingLapseRecovery: false,
+    ...opts,
+  });
+  return [
+    makeSeed('fun', {
+      phonetic: '/fʌn/', spanishPronunciation: 'fan', meaning: 'divertido / diversión',
+      quote: 'That sounds like fun.', stage: 2, stability: 4.5, difficulty: 4.2,
+      everIndependent: true, retrievalsCount: 2, firstUsedDate: threeDaysAgo, lastUsedDate: yesterday,
+      lastUsedAt: now - 86_400_000, distinctDays: [threeDaysAgo, yesterday], contexts: ['El fin de semana'],
+    }),
+    makeSeed('although', {
+      phonetic: '/ɔːlˈðoʊ/', spanishPronunciation: 'ol-DÓU', meaning: 'aunque',
+      quote: 'I went out although it was raining.', stage: 1, stability: 1.8, difficulty: 5.6,
+      everIndependent: true, retrievalsCount: 1, firstUsedDate: yesterday, lastUsedDate: yesterday,
+      lastUsedAt: now - 86_400_000, distinctDays: [yesterday], contexts: ['Libre'],
+    }),
+    makeSeed('dream', {
+      phonetic: '/driːm/', spanishPronunciation: 'drim', meaning: 'sueño / soñar',
+      quote: 'My dream is to visit Japan.', stage: 0, stability: 0.8, difficulty: 5.2,
+      everIndependent: false, retrievalsCount: 0, firstUsedDate: today, lastUsedDate: today,
+      lastUsedAt: now - 3_600_000, distinctDays: [today], contexts: ['Un viaje'],
+    }),
+    makeSeed('journey', {
+      phonetic: '/ˈdʒɜːrni/', spanishPronunciation: 'YÉR-ni', meaning: 'viaje / trayecto',
+      quote: 'The train journey takes two hours.', stage: 3, stability: 14.0, difficulty: 3.8,
+      everIndependent: true, retrievalsCount: 4, firstUsedDate: threeDaysAgo, lastUsedDate: today,
+      lastUsedAt: now - 7_200_000, distinctDays: [threeDaysAgo, yesterday, today],
+      contexts: ['Un viaje', 'El fin de semana'], dueDate: addDaysToDate(14, new Date(now)),
+    }),
+  ];
+}
 
 export async function mountPalabras(container, { navigate }) {
   container.innerHTML = `
@@ -28,7 +76,7 @@ export async function mountPalabras(container, { navigate }) {
       <div class="english-today-card" id="english-today-card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
           <div class="english-today-card__kicker">TU INGLÉS HOY</div>
-          <div id="today-srs-stats" style="font-size:12px;color:var(--gold-200);font-weight:500"></div>
+          <div id="today-srs-stats" class="english-today-card__stats"></div>
         </div>
         <div class="english-today-card__goal" id="today-goal">
           Próximo reto: contar qué hiciste ayer
@@ -58,7 +106,7 @@ export async function mountPalabras(container, { navigate }) {
       <div id="words-empty" class="empty-state" hidden>
         <div class="empty-state__icon">${icon.book({ size: 36 })}</div>
         <p id="empty-msg">Aún no hay palabras guardadas.<br>Empieza a hablar y aparecerán aquí.</p>
-        <button type="button" id="btn-seed-starter" class="btn-outline-gold" style="margin-top:14px;height:42px;padding:0 18px">
+        <button type="button" id="btn-seed-starter" class="btn btn-outline-gold" style="margin-top:14px;min-height:42px;height:auto;padding:8px 18px;font-size:15px">
           Cargar palabras iniciales (fun · although · dream · journey)
         </button>
       </div>
@@ -73,6 +121,8 @@ export async function mountPalabras(container, { navigate }) {
   const goalEl       = container.querySelector('#today-goal');
   const capsEl       = container.querySelector('#today-caps');
   const btnReviewAll = container.querySelector('#btn-review-in-chat');
+  const statsEl      = container.querySelector('#today-srs-stats');
+  const seedBtn      = container.querySelector('#btn-seed-starter');
 
   let allItems = [];
   let reviewTargets = ['fun', 'although', 'dream'];
@@ -82,6 +132,7 @@ export async function mountPalabras(container, { navigate }) {
     const clean = (Array.isArray(words) ? words : [words]).map((w) => String(w || '').trim()).filter(Boolean);
     if (!clean.length) return;
     try {
+      sessionStorage.removeItem('hablame_situation');
       sessionStorage.setItem('hablame_practice_words', JSON.stringify(clean));
     } catch (_) {}
     navigate('/charla');
@@ -95,10 +146,13 @@ export async function mountPalabras(container, { navigate }) {
     if (!lemma || btn.disabled) return;
     btn.disabled = true;
     try {
+      const perm = await getSetting('aiPermission');
       let ok = false;
-      try {
-        ok = await pronounceWithLive(lemma);
-      } catch (_) {}
+      if (perm === 'granted') {
+        try {
+          ok = await pronounceWithLive(lemma);
+        } catch (_) {}
+      }
       if (!ok) {
         await speakWordBrowser(lemma);
       }
@@ -116,7 +170,6 @@ export async function mountPalabras(container, { navigate }) {
     if (!filtered.length) {
       list.hidden = true;
       empty.hidden = false;
-      const seedBtn = container.querySelector('#btn-seed-starter');
       if (seedBtn) seedBtn.hidden = allItems.length > 0;
       emptyMsg.innerHTML = allItems.length === 0
         ? 'Aún no hay palabras guardadas.<br>Empieza a hablar o carga las palabras iniciales para probar.'
@@ -173,140 +226,9 @@ export async function mountPalabras(container, { navigate }) {
     }
   }
 
-  filterPills.forEach((pill) => {
-    pill.addEventListener('click', () => {
-      filterPills.forEach((p) => p.classList.remove('active'));
-      pill.classList.add('active');
-      currentFilter = pill.dataset.filter;
-      renderList();
-    });
-  });
+  function hydrateAndRender(items, profile) {
+    allItems = [...items].sort((a, b) => (b.lastUsedDate || '').localeCompare(a.lastUsedDate || ''));
 
-  try {
-    let [rawVocab, rawProfile, seededFlag] = await Promise.all([
-      getAllVocabulary('en'),
-      getProfile('en'),
-      getSetting('starter_vocab_seeded_v37'),
-    ]);
-    const profile = rawProfile || getDefaultProfile('en');
-
-    function buildStarterVocabulary() {
-      const today = new Date().toISOString().split('T')[0];
-      const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-      const threeDaysAgo = new Date(Date.now() - 3 * 86400000).toISOString().split('T')[0];
-      return [
-        {
-          id: 'seed_fun',
-          languageId: 'en',
-          lemma: 'fun',
-          heardForm: 'fun',
-          phonetic: '/fʌn/',
-          spanishPronunciation: 'fan',
-          meaning: 'divertido / diversión',
-          quote: 'That sounds like fun.',
-          stage: 2,
-          stability: 4.5,
-          difficulty: 4.2,
-          retrievability: 0.89,
-          everIndependent: true,
-          retrievalsCount: 2,
-          lapsesCount: 0,
-          firstUsedDate: threeDaysAgo,
-          lastUsedDate: yesterday,
-          lastUsedAt: Date.now() - 86400000,
-          distinctDays: [threeDaysAgo, yesterday],
-          contexts: ['El fin de semana'],
-          dueDate: today,
-          hadLapse: false,
-        },
-        {
-          id: 'seed_although',
-          languageId: 'en',
-          lemma: 'although',
-          heardForm: 'although',
-          phonetic: '/ɔːlˈðoʊ/',
-          spanishPronunciation: 'ol-DÓU',
-          meaning: 'aunque',
-          quote: 'I went out although it was raining.',
-          stage: 1,
-          stability: 1.8,
-          difficulty: 5.6,
-          retrievability: 0.84,
-          everIndependent: true,
-          retrievalsCount: 1,
-          lapsesCount: 0,
-          firstUsedDate: yesterday,
-          lastUsedDate: yesterday,
-          lastUsedAt: Date.now() - 86400000,
-          distinctDays: [yesterday],
-          contexts: ['Libre'],
-          dueDate: today,
-          hadLapse: false,
-        },
-        {
-          id: 'seed_dream',
-          languageId: 'en',
-          lemma: 'dream',
-          heardForm: 'dream',
-          phonetic: '/driːm/',
-          spanishPronunciation: 'drim',
-          meaning: 'sueño / soñar',
-          quote: 'My dream is to visit Japan.',
-          stage: 0,
-          stability: 0.8,
-          difficulty: 5.2,
-          retrievability: 0.88,
-          everIndependent: false,
-          retrievalsCount: 0,
-          lapsesCount: 0,
-          firstUsedDate: today,
-          lastUsedDate: today,
-          lastUsedAt: Date.now() - 3600000,
-          distinctDays: [today],
-          contexts: ['Un viaje'],
-          dueDate: today,
-          hadLapse: false,
-        },
-        {
-          id: 'seed_journey',
-          languageId: 'en',
-          lemma: 'journey',
-          heardForm: 'journey',
-          phonetic: '/ˈdʒɜːrni/',
-          spanishPronunciation: 'YÉR-ni',
-          meaning: 'viaje / trayecto',
-          quote: 'The train journey takes two hours.',
-          stage: 3,
-          stability: 14.0,
-          difficulty: 3.8,
-          retrievability: 0.96,
-          everIndependent: true,
-          retrievalsCount: 4,
-          lapsesCount: 0,
-          firstUsedDate: threeDaysAgo,
-          lastUsedDate: today,
-          lastUsedAt: Date.now() - 7200000,
-          distinctDays: [threeDaysAgo, yesterday, today],
-          contexts: ['Un viaje', 'El fin de semana'],
-          dueDate: new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
-          hadLapse: false,
-        },
-      ];
-    }
-
-    if ((!rawVocab || rawVocab.length === 0) && !seededFlag) {
-      rawVocab = buildStarterVocabulary();
-      await putVocabBatch(rawVocab);
-      await setSetting('starter_vocab_seeded_v37', true);
-    }
-
-    const decayed = applyVocabularyDecay(rawVocab || []);
-    if (decayed.changed) {
-      await putVocabBatch(decayed.items);
-    }
-    allItems = decayed.items.sort((a, b) => (b.lastUsedDate || '').localeCompare(a.lastUsedDate || ''));
-
-    // Poblar "Tu inglés hoy"
     const rawGoal = (profile.nextTeachingGoal || '').trim();
     if (rawGoal && !/iniciar conversaci/i.test(rawGoal)) {
       goalEl.textContent = rawGoal.startsWith('Próximo reto') ? rawGoal : `Próximo reto: ${rawGoal}`;
@@ -319,39 +241,65 @@ export async function mountPalabras(container, { navigate }) {
       : ['Presentarte', 'Preguntas cotidianas'];
     capsEl.innerHTML = caps.map((c) => `<span class="cap-chip">${escHtml(c)}</span>`).join('');
 
-    const due = getOverdueVocabulary(allItems, 3);
-    if (due.length) {
-      reviewTargets = due.map((w) => w.lemma);
-    } else if (allItems.length) {
-      reviewTargets = allItems.slice(0, 3).map((w) => w.lemma);
-    }
+    reviewTargets = pickReviewLemmas(allItems, 3);
     const n = reviewTargets.length;
     btnReviewAll.textContent = `Repasar ${n} ${n === 1 ? 'palabra' : 'palabras'} en charla`;
 
     const summary = getMemorySummary(allItems);
-    const statsEl = container.querySelector('#today-srs-stats');
-    if (statsEl && summary.total > 0) {
-      statsEl.textContent = `Retención ${summary.avgRetrievabilityPct}% · ${summary.dueCount} para hoy`;
+    if (statsEl) {
+      statsEl.textContent = summary.total > 0
+        ? `Retención ${summary.avgRetrievabilityPct}% · ${summary.dueCount} para hoy`
+        : '';
     }
 
-    const seedBtn = container.querySelector('#btn-seed-starter');
-    seedBtn?.addEventListener('click', async () => {
-      const starter = buildStarterVocabulary();
-      await putVocabBatch(starter);
-      await setSetting('starter_vocab_seeded_v37', true);
-      allItems = starter;
-      const s2 = getMemorySummary(allItems);
-      if (statsEl) {
-        statsEl.textContent = `Retención ${s2.avgRetrievabilityPct}% · ${s2.dueCount} para hoy`;
-      }
+    renderList();
+  }
+
+  filterPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      filterPills.forEach((p) => p.classList.remove('active'));
+      pill.classList.add('active');
+      currentFilter = pill.dataset.filter;
       renderList();
     });
+  });
+
+  let activeProfile = getDefaultProfile('en');
+  seedBtn?.addEventListener('click', async () => {
+    const starter = applyVocabularyDecay(buildStarterVocabulary()).items;
+    await putVocabBatch(starter);
+    await setSetting('starter_vocab_seeded_v37', true);
+    hydrateAndRender(starter, activeProfile);
+  });
+
+  try {
+    let [rawVocab, rawProfile, seededFlag] = await Promise.all([
+      getAllVocabulary('en'),
+      getProfile('en'),
+      getSetting('starter_vocab_seeded_v37'),
+    ]);
+    activeProfile = rawProfile || getDefaultProfile('en');
+
+    let items;
+    if ((!rawVocab || rawVocab.length === 0) && !seededFlag) {
+      items = applyVocabularyDecay(buildStarterVocabulary()).items;
+      await putVocabBatch(items);
+      await setSetting('starter_vocab_seeded_v37', true);
+    } else {
+      const decayed = applyVocabularyDecay(rawVocab || []);
+      items = decayed.items;
+      if (decayed.changed) {
+        await putVocabBatch(items);
+      }
+    }
 
     loading.hidden = true;
-    renderList();
+    hydrateAndRender(items, activeProfile);
   } catch (e) {
     loading.hidden = true;
     empty.hidden = false;
+    if (seedBtn) seedBtn.hidden = true;
+    emptyMsg.textContent = 'No se pudo cargar tu libreta de palabras.';
     console.error('Error cargando palabras:', e);
   }
 }

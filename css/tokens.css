@@ -4,37 +4,23 @@
    ============================================================ */
 :root,
 [data-theme="tinta"] {
-  --brand-ink:   #141418;
-  --brand-cream: #FEFAF2;
-  --brand-wing:  #FFFBF3;
-
   --cream:    #18150F;
   --ink:      #F5EDE0;
   --wing:     #242018;
   --muted:    #B8AE9C;
   --border:   #3a342a;
   --scrim:    rgba(0, 0, 0, 0.67);
-  --btn-primary-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.45);
 
   --gold:        #FECC22;
   --gold-ink:    #18150F;
-  --warm-orange: #FEA425;
-  --voice:       #FECC22;
-  --white:       #FFFFFF;
+  --gold-text:   #FECC22;
+  --gold-border: #FECC22;
 
   /* Tipografía */
   --font: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-  /* Radios */
+  /* Radios y espaciado */
   --r-pill: 999px;
-  --r-card: 22px;
-  --r-tile: 28%;
-
-  /* Espaciado */
-  --sp-xs: 8px;
-  --sp-sm: 12px;
-  --sp-md: 16px;
-  --sp-lg: 20px;
   --sp-xl: 28px;
 
   /* Alturas */
@@ -43,21 +29,14 @@
 }
 
 [data-theme="crema"] {
-  --brand-ink:   #141418;
-  --brand-cream: #FEFAF2;
-  --brand-wing:  #FFFBF3;
-
   --cream:    #FEFAF2;
   --ink:      #141418;
   --wing:     #F3EDE0;
   --muted:    #6E6557;
   --border:   #DFD6C5;
   --scrim:    rgba(20, 20, 24, 0.48);
-  --btn-primary-shadow: 0 8px 24px -4px rgba(20, 20, 24, 0.18);
 
-  --gold:        #FECC22;
   --gold-ink:    #141418;
-  --warm-orange: #FEA425;
-  --voice:       #FECC22;
-  --white:       #FFFFFF;
+  --gold-text:   #9A6800;
+  --gold-border: #C99B00;
 }

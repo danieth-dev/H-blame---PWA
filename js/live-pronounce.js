@@ -2,27 +2,16 @@
  * live-pronounce.js — Conexión Live aislada solo para pronunciar una palabra.
  * No toca la sesión de charla (singleton live.js).
  */
-import { getDecryptedApiKey } from './gemini.js?v=38';
-
-const MODEL = 'models/gemini-3.8-live';
-const WS_PATH =
-  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
-const VOICE = 'Aoede';
-const OUTPUT_RATE = 24000;
+import { getSetting } from './db.js?v=39';
+import { getDecryptedApiKey } from './gemini.js?v=39';
+import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=39';
 
 const SYSTEM = `You are a pronunciation speaker only.
 When given an English word, speak that single word aloud once, clearly, with natural stress.
 Do not say anything else. Do not greet. Do not ask questions. Do not explain. Do not continue any conversation.`;
 
-let _busy = false;
 let _abort = null;
-
-function base64ToUint8(b64) {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
+let _runSeq = 0;
 
 /**
  * Pronuncia una palabra con Aoede en un WebSocket aparte.
@@ -31,125 +20,79 @@ function base64ToUint8(b64) {
 export async function pronounceWithLive(word) {
   const w = String(word || '').trim();
   if (!w) return false;
-  if (_busy) {
-    try {
-      _abort?.();
-    } catch (_) {}
-  }
+
+  const runId = ++_runSeq;
+  try {
+    _abort?.();
+  } catch (_) {}
+
+  if ((await getSetting('aiPermission')) !== 'granted') return false;
+  if (runId !== _runSeq) return false;
 
   const key = await getDecryptedApiKey();
   if (!key) throw new Error('NO_KEY');
+  if (runId !== _runSeq) return false;
 
-  _busy = true;
   let ws = null;
-  let playCtx = null;
-  let playTime = 0;
   let heardAudio = false;
   let closed = false;
+  let hardTimer = null;
+  let abortResolve = null;
+  const player = createPcmPlayer();
 
-  const cleanup = () => {
+  const cleanup = (fromAbort = false) => {
     if (closed) return;
     closed = true;
-    try {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.close();
-    } catch (_) {}
+    clearTimeout(hardTimer);
+    hardTimer = null;
+    if (ws && ws.readyState <= WebSocket.OPEN) {
+      try {
+        ws.close();
+      } catch (_) {}
+    }
     ws = null;
-    if (playCtx) {
-      try {
-        playCtx.close();
-      } catch (_) {}
-      playCtx = null;
-    }
-    _busy = false;
-    _abort = null;
+    player.flush();
+    if (_abort === abortThis) _abort = null;
+    if (fromAbort) abortResolve?.();
   };
-
-  _abort = cleanup;
-
-  const ensurePlay = async () => {
-    if (!playCtx) {
-      playCtx = new AudioContext({ sampleRate: OUTPUT_RATE });
-      playTime = playCtx.currentTime;
-    }
-    if (playCtx.state === 'suspended') {
-      try {
-        await playCtx.resume();
-      } catch (_) {}
-    }
-  };
-
-  const queuePlayback = async (b64) => {
-    await ensurePlay();
-    const bytes = base64ToUint8(b64);
-    const samples = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
-    if (!samples.length) return;
-    heardAudio = true;
-    const f32 = new Float32Array(samples.length);
-    for (let i = 0; i < samples.length; i++) f32[i] = samples[i] / 0x8000;
-    const buf = playCtx.createBuffer(1, f32.length, OUTPUT_RATE);
-    buf.copyToChannel(f32, 0);
-    const src = playCtx.createBufferSource();
-    src.buffer = buf;
-    src.connect(playCtx.destination);
-    const startAt = Math.max(playCtx.currentTime, playTime);
-    src.start(startAt);
-    playTime = startAt + buf.duration;
-  };
-
-  const waitDrain = (ms = 6000) =>
-    new Promise((resolve) => {
-      const t0 = Date.now();
-      const id = setInterval(() => {
-        const done =
-          !playCtx ||
-          playCtx.state === 'closed' ||
-          (playCtx && playCtx.currentTime >= playTime - 0.08);
-        if (done || Date.now() - t0 > ms) {
-          clearInterval(id);
-          resolve();
-        }
-      }, 40);
-    });
+  const abortThis = () => cleanup(true);
+  _abort = abortThis;
 
   try {
-    await ensurePlay();
+    player.warm();
 
     await new Promise((resolve, reject) => {
       let setupDone = false;
       let turnDone = false;
+      abortResolve = () => {
+        if (!turnDone) {
+          turnDone = true;
+          resolve();
+        }
+      };
       const fail = (e) => {
-        if (!closed) reject(e instanceof Error ? e : new Error(String(e)));
+        if (!closed && !turnDone) {
+          turnDone = true;
+          reject(e instanceof Error ? e : new Error(String(e)));
+        }
       };
 
-      ws = new WebSocket(`${WS_PATH}?key=${encodeURIComponent(key)}`);
+      ws = new WebSocket(`${LIVE_WS_PATH}?key=${encodeURIComponent(key)}`);
 
       const finishOk = async () => {
-        if (turnDone) return;
+        if (turnDone || closed) return;
         turnDone = true;
-        await waitDrain(heardAudio ? 6000 : 500);
+        await player.waitDrain(heardAudio ? 6000 : 500);
         resolve();
       };
 
       ws.onopen = () => {
-        ws.send(
-          JSON.stringify({
-            setup: {
-              model: MODEL,
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: VOICE },
-                  },
-                },
-              },
-              systemInstruction: { parts: [{ text: SYSTEM }] },
-            },
-          })
-        );
+        if (closed || runId !== _runSeq) return;
+        ws.send(JSON.stringify(buildLiveSetup({ systemText: SYSTEM })));
       };
 
       ws.onmessage = async (ev) => {
+        if (closed || runId !== _runSeq) return;
         let msg;
         try {
           const data = typeof ev.data === 'string' ? ev.data : await ev.data.text();
@@ -157,6 +100,7 @@ export async function pronounceWithLive(word) {
         } catch (_) {
           return;
         }
+        if (closed || runId !== _runSeq) return;
 
         if (msg.setupComplete !== undefined) {
           if (setupDone) return;
@@ -167,11 +111,7 @@ export async function pronounceWithLive(word) {
                 turns: [
                   {
                     role: 'user',
-                    parts: [
-                      {
-                        text: `Speak only this English word once, then stop: ${w}`,
-                      },
-                    ],
+                    parts: [{ text: `Speak only this English word once, then stop: ${w}` }],
                   },
                 ],
                 turnComplete: true,
@@ -191,9 +131,10 @@ export async function pronounceWithLive(word) {
 
         if (sc.modelTurn?.parts) {
           for (const part of sc.modelTurn.parts) {
+            if (closed || runId !== _runSeq) return;
             if (part.inlineData?.data) {
               try {
-                await queuePlayback(part.inlineData.data);
+                if (player.queue(part.inlineData.data)) heardAudio = true;
               } catch (_) {}
             }
           }
@@ -206,12 +147,13 @@ export async function pronounceWithLive(word) {
 
       ws.onerror = () => fail(new Error('WS_PRONOUNCE_ERROR'));
       ws.onclose = () => {
+        if (closed) return;
         if (!setupDone && !turnDone) fail(new Error('WS_PRONOUNCE_CLOSED'));
         else if (!turnDone) finishOk();
       };
 
-      setTimeout(() => {
-        if (!turnDone) finishOk();
+      hardTimer = setTimeout(() => {
+        if (!turnDone && !closed) finishOk();
       }, 16000);
     });
 
@@ -220,6 +162,6 @@ export async function pronounceWithLive(word) {
     console.warn('pronounceWithLive:', e?.message || e);
     return false;
   } finally {
-    cleanup();
+    cleanup(false);
   }
 }

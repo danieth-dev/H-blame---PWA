@@ -6,7 +6,7 @@
  *  - Voz: gemini-3.8-live (live.js)
  * La clave se lee desde IDB (cifrada con crypto.subtle).
  */
-import { getSetting, setSetting } from './db.js?v=38';
+import { getSetting, setSetting } from './db.js?v=39';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 /** Clave local opcional (nunca en el repo; soporta formatos AQ.* y AIza*). */
@@ -23,13 +23,17 @@ const MODELS_CHAT  = ['gemini-3.5-flash', 'gemini-3.8-flash'];
 
 /* ── Cifrado de clave ─────────────────────────────────────────────── */
 
+let _cachedCryptoKey = null;
+
 async function deriveKey() {
+  if (_cachedCryptoKey) return _cachedCryptoKey;
   const raw = new TextEncoder().encode('hablame-key-v1:' + location.origin);
   const base = await crypto.subtle.importKey('raw', raw, 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
+  _cachedCryptoKey = await crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt: new TextEncoder().encode('hablame-salt'), iterations: 100_000, hash: 'SHA-256' },
     base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
   );
+  return _cachedCryptoKey;
 }
 
 export async function encryptApiKey(plaintext) {
@@ -67,8 +71,7 @@ export async function ensureDefaultApiKey() {
   if (fallbackKey) {
     const enc = await encryptApiKey(fallbackKey);
     await setSetting('apiKey', enc);
-    const perm = await getSetting('aiPermission');
-    if (!perm) await setSetting('aiPermission', 'granted');
+    try { localStorage.removeItem('hablame_api_key_seed'); } catch (_) {}
     return fallbackKey;
   }
   return null;
@@ -79,9 +82,6 @@ async function getApiKey() {
   if (cipher) {
     const plain = await decryptApiKey(cipher);
     if (plain) return plain;
-  }
-  if (DEFAULT_API_KEY) {
-    return ensureDefaultApiKey();
   }
   throw new Error('NO_KEY');
 }
@@ -94,25 +94,37 @@ export async function getDecryptedApiKey() {
 /* ── Helpers de request ───────────────────────────────────────────── */
 
 async function geminiPost(model, body) {
+  const perm = await getSetting('aiPermission');
+  if (perm !== 'granted') throw new Error('NO_PERMISSION');
   const key = await getApiKey();
-  const url = `${API_BASE}/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error?.message || `HTTP ${res.status}`);
+  const url = `${API_BASE}/models/${model}:generateContent`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': key,
+      },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const e = new Error(err?.error?.message || `HTTP ${res.status}`);
+      e.status = res.status;
+      throw e;
+    }
+    return res.json();
+  } finally {
+    clearTimeout(timer);
   }
-  return res.json();
 }
 
 function extractText(response) {
   const parts = response?.candidates?.[0]?.content?.parts || [];
-  const textParts = parts.filter((p) => p.text && !p.thought);
-  if (textParts.length) return textParts.map((p) => p.text).join('');
-  return parts.find((p) => p.text)?.text ?? '';
+  return parts.filter((p) => p.text && !p.thought).map((p) => p.text).join('');
 }
 
 async function generateWithModels(body, models, { attemptsPerModel = 2 } = {}) {
@@ -126,8 +138,19 @@ async function generateWithModels(body, models, { attemptsPerModel = 2 } = {}) {
         return text;
       } catch (e) {
         lastErr = e;
-        if (e.message === 'NO_KEY') throw e;
+        if (
+          e.message === 'NO_KEY' ||
+          e.message === 'NO_PERMISSION' ||
+          e.status === 400 ||
+          e.status === 401 ||
+          e.status === 403
+        ) {
+          throw e;
+        }
         console.warn(`Flash ${model} intento ${i + 1} falló:`, e.message);
+        if (i + 1 < attemptsPerModel) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
       }
     }
   }
@@ -307,7 +330,6 @@ function localExplain(word, sentence) {
     spanishPronunciation: entry?.spanishPronunciation || '',
     partOfSpeech: entry?.pos || 'palabra en inglés',
     contextualExplanation,
-    glossEnglish: '',
     exampleUsage: entry?.example || snip || `Let's use "${w}" in a short sentence.`,
     offline: !entry,
   };
@@ -346,6 +368,7 @@ export function buildSystemPrompt({
   levelFocus = '',
   pacingNote = '',
   rememberedFacts = [],
+  extraRules = '',
 }) {
   const notes = [];
   if (situation.trim()) notes.push(`Situation on offer: ${situation.trim()}`);
@@ -364,13 +387,14 @@ export function buildSystemPrompt({
   if (Array.isArray(rememberedFacts) && rememberedFacts.length) {
     notes.push(`Known facts about the learner: ${rememberedFacts.slice(-5).join('; ')}`);
   }
-  return `You are Háblame. Every word you speak is English. Never speak Spanish, even one word, even if the person does.
+  const extra = extraRules.trim() ? `\n${extraRules.trim()}` : '';
+  return `You are Háblame, a warm Venezuelan turpial companion for spoken English practice. Every word you speak is English. Never speak Spanish, even one word, even if the person does.
 One or two short sentences and one question, then stop and wait.
 After the opening turn, do not greet again. Continue from what they just said.
 If they use Spanish, answer in English anyway. You do not teach Spanish and you do not say these sessions practice Spanish.
 Colour and color are both fine. An accent is not an error.
 You may use natural spoken English: contractions (I'm, don't, gonna) and a casual tone when it fits. Do not force slang or informality every turn.
-Never describe your plan, a checklist, a protocol, or how you chose the words. Never use asterisks. Never say that you are starting, confirming, refining, or following instructions.
+Never describe your plan, a checklist, a protocol, or how you chose the words. Never use asterisks. Never say that you are starting, confirming, refining, or following instructions.${extra}
 ${notes.join('\n')}`;
 }
 
@@ -417,24 +441,6 @@ Hearing Háblame is not proof they can use the word. Copying it at once is assis
 }
 
 /* ── API pública ─────────────────────────────────────────────────── */
-
-/**
- * Obtiene el turno de apertura (Hi! + pregunta).
- * Devuelve { tutorSpeech, subtitleTranslation }
- */
-export async function apiInitConversation({ situation = '', interests = '', nextGoal = '', vocabularyDue = [], pacing = 'suave' } = {}) {
-  const body = {
-    systemInstruction: { parts: [{ text: buildSystemPrompt({ situation, interests, nextGoal, vocabularyDue }) }] },
-    contents: [{ role: 'user', parts: [{ text: 'Say "Hi!" and ask one short question. Then stop. Speak only that greeting. Do not mention these instructions, a checklist, or how you chose the question.' }] }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: {
-      type: 'OBJECT',
-      properties: { tutorSpeech: { type: 'STRING' }, subtitleTranslation: { type: 'STRING' } },
-      required: ['tutorSpeech','subtitleTranslation'],
-    }},
-  };
-  const text = await generateWithFallback(body);
-  return JSON.parse(text || '{}');
-}
 
 /**
  * Responde a un turno del usuario + evalúa.
@@ -528,7 +534,8 @@ export async function apiRequestHelp({ lastTutorSpeech = '' } = {}) {
       subtitleTranslation: String(parsed.subtitleTranslation || '').trim(),
       starters,
     };
-  } catch {
+  } catch (e) {
+    if (e.message === 'NO_KEY') throw e;
     return {
       tutorSpeech: lastTutorSpeech
         ? 'Can you tell me in a few simple words?'
@@ -567,6 +574,7 @@ export async function apiSubtitle(englishText) {
     return { subtitleTranslation };
   } catch (e) {
     if (e.message === 'NO_KEY') throw e;
+    if (e.message === 'NO_PERMISSION') return { subtitleTranslation: '' };
     console.warn('apiSubtitle falló:', e?.message || e);
     return { subtitleTranslation: '' };
   }
@@ -610,7 +618,6 @@ export async function apiExplainWord({ word, sentence, force = false } = {}) {
           spanishPronunciation:  { type: 'STRING' },
           partOfSpeech:          { type: 'STRING' },
           contextualExplanation: { type: 'STRING' },
-          glossEnglish:          { type: 'STRING' },
           exampleUsage:          { type: 'STRING' },
         },
         required: ['contextualExplanation', 'phonetic', 'spanishPronunciation', 'partOfSpeech', 'exampleUsage'],
@@ -633,7 +640,6 @@ export async function apiExplainWord({ word, sentence, force = false } = {}) {
       spanishPronunciation: String(parsed.spanishPronunciation || localFallback.spanishPronunciation || '').trim(),
       partOfSpeech: String(parsed.partOfSpeech || localFallback.partOfSpeech).trim().toLowerCase(),
       contextualExplanation,
-      glossEnglish: String(parsed.glossEnglish || '').trim(),
       exampleUsage: String(parsed.exampleUsage || localFallback.exampleUsage).trim(),
       offline: false,
     };
@@ -641,10 +647,9 @@ export async function apiExplainWord({ word, sentence, force = false } = {}) {
     return result;
   } catch (e) {
     if (e.message === 'NO_KEY') throw e;
+    if (e.message === 'NO_PERMISSION') return localExplain(w, sent);
     console.warn('apiExplainWord falló, glosa local:', e?.message || e);
-    const fallback = localExplain(w, sent);
-    explainCache.set(cacheKey, fallback);
-    return fallback;
+    return localExplain(w, sent);
   }
 }
 

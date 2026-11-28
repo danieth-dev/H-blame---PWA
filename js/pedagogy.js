@@ -16,34 +16,36 @@
  *     Solo la producción independiente expande S de forma exponencial; el uso asistido
  *     refuerza la huella inicial y un lapso recalibra D (dificultad) y acorta S.
  */
+import { normalizeSpaces, matchWholeTerm } from './learning.js?v=39';
 
 export function getTodayDateStr(now = new Date()) {
-  return now.toISOString().split('T')[0];
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function parseLocalDate(str) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(str || '').trim());
+  if (!match) return null;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 export function addDaysToDate(days, from = new Date()) {
-  const d = new Date(from);
+  const base = from instanceof Date ? from : (parseLocalDate(from) || new Date());
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
   const wholeDays = Math.max(1, Math.round(days));
   d.setDate(d.getDate() + wholeDays);
-  return d.toISOString().split('T')[0];
+  return getTodayDateStr(d);
 }
 
 export function getDaysDifference(d1Str, d2Str) {
-  if (!d1Str || !d2Str) return 0;
-  const date1 = new Date(d1Str);
-  const date2 = new Date(d2Str);
-  if (Number.isNaN(date1.getTime()) || Number.isNaN(date2.getTime())) return 0;
+  const date1 = parseLocalDate(d1Str);
+  const date2 = parseLocalDate(d2Str);
+  if (!date1 || !date2) return 0;
   return Math.max(0, Math.round((date2 - date1) / 86_400_000));
 }
-
-export const STAGE_INTERVALS = { 0: 1, 1: 2, 2: 6, 3: 16 };
-
-export const STAGE_DESCRIPTIONS = {
-  0: { title: 'Nueva',          hint: 'La viste o la usaste con ayuda. Úsala sola para consolidarla.' },
-  1: { title: 'Frágil',         hint: 'Ya la dijiste sola. Retómala pronto antes de que se apague.' },
-  2: { title: 'En crecimiento', hint: 'La recuperaste en días distintos. Tu huella de memoria crece.' },
-  3: { title: 'Estable',        hint: 'Consolidada entre días y situaciones. Repaso espaciado.' },
-};
 
 export const LEVEL_DESCRIPTIONS = {
   0: { title: 'Fragmentos y presentaciones',     focus: 'Saludos, presentaciones y fragmentos cortos útiles.' },
@@ -144,28 +146,37 @@ export function getMemorySummary(vocabList = [], today = getTodayDateStr()) {
   };
 }
 
+function sliceQuoteAround(text, idx, termLen, maxLen = 140) {
+  if (text.length <= maxLen) return text;
+  const half = Math.floor((maxLen - termLen) / 2);
+  let start = Math.max(0, idx - half);
+  let end = Math.min(text.length, start + maxLen);
+  if (end - start < maxLen) start = Math.max(0, end - maxLen);
+  return text.slice(start, end).trim();
+}
+
 /**
  * Detecta determinísticamente si el aprendiz usó en su turno palabras de su libreta SRS
  * o de las palabras objetivo (`practiceWords`), respaldando al tool-calling de Gemini Live.
  */
 export function detectUsedVocabularyInTurn(userText, vocabList = [], practiceWords = []) {
-  const clean = String(userText || '').toLowerCase();
-  if (!clean || clean.length < 2) return [];
-  const tokens = new Set(clean.match(/[a-z']{2,}/g) || []);
+  const cleanText = normalizeSpaces(userText);
+  if (!cleanText || cleanText.length < 2) return [];
   const matched = [];
   const seen = new Set();
 
   // 1) Revisar palabras objetivo activas (practiceWords)
   for (const rawTarget of practiceWords || []) {
-    const lemma = String(rawTarget || '').trim().toLowerCase();
+    const lemma = normalizeSpaces(rawTarget).toLowerCase();
     if (!lemma || seen.has(lemma)) continue;
-    if (tokens.has(lemma) || clean.includes(lemma)) {
+    const idx = matchWholeTerm(cleanText, lemma);
+    if (idx >= 0) {
       seen.add(lemma);
       const existing = (vocabList || []).find((v) => String(v.lemma || '').toLowerCase() === lemma);
       matched.push({
         lemma,
         form: lemma,
-        quote: String(userText || '').trim().slice(0, 140),
+        quote: sliceQuoteAround(cleanText, idx, lemma.length),
         meaning: existing?.meaning || 'practicada en conversación',
         isFromPracticeTarget: true,
         existedBefore: !!existing,
@@ -173,17 +184,21 @@ export function detectUsedVocabularyInTurn(userText, vocabList = [], practiceWor
     }
   }
 
-  // 2) Revisar palabras existentes en la libreta SRS
+  // 2) Revisar palabras existentes en la libreta SRS (incluye frases multipalabra y guiones)
   for (const item of vocabList || []) {
-    const lemma = String(item.lemma || '').trim().toLowerCase();
+    const lemma = normalizeSpaces(item.lemma).toLowerCase();
     if (!lemma || seen.has(lemma)) continue;
-    const heard = String(item.heardForm || '').trim().toLowerCase();
-    if (tokens.has(lemma) || (heard && tokens.has(heard))) {
+    const heard = normalizeSpaces(item.heardForm).toLowerCase();
+    const heardIdx = heard ? matchWholeTerm(cleanText, heard) : -1;
+    const lemmaIdx = heardIdx >= 0 ? -1 : matchWholeTerm(cleanText, lemma);
+    const idx = heardIdx >= 0 ? heardIdx : lemmaIdx;
+    if (idx >= 0) {
+      const matchedForm = heardIdx >= 0 ? heard : lemma;
       seen.add(lemma);
       matched.push({
         lemma,
-        form: tokens.has(heard) && heard ? heard : lemma,
-        quote: String(userText || '').trim().slice(0, 140),
+        form: matchedForm,
+        quote: sliceQuoteAround(cleanText, idx, matchedForm.length),
         meaning: item.meaning || 'practicada en conversación',
         isFromPracticeTarget: false,
         existedBefore: true,
@@ -224,14 +239,15 @@ export function applyVocabularyDecay(items, today = getTodayDateStr()) {
     const contexts = Array.isArray(piece.contexts) ? piece.contexts : ['general'];
     const everIndependent = Boolean(piece.everIndependent || oldStage >= 1);
 
-    const newStage = deriveStageFromMemory({
+    const computedStage = deriveStageFromMemory({
       stability: s,
       retrievability: r,
       distinctDaysCount: distinctDays.length,
       contextsCount: contexts.length,
       everIndependent,
-      hadRecentLapse: false,
+      hadRecentLapse: Boolean(piece.pendingLapseRecovery),
     });
+    const newStage = Math.min(oldStage, computedStage);
 
     if (
       newStage !== oldStage ||
@@ -290,9 +306,10 @@ export function applyVocabularyUsage(
     const isNewDay = !prevDays.includes(today);
     const isNewContext = !prevContexts.includes(ctx);
 
-    const distinctDays = isNewDay ? [...prevDays, today] : prevDays;
-    const contexts = isNewContext ? [...prevContexts, ctx] : prevContexts;
+    const distinctDays = !isLapse && isNewDay ? [...prevDays, today] : prevDays;
+    const contexts = !isLapse && isNewContext ? [...prevContexts, ctx] : prevContexts;
     const everIndependent = Boolean(existing.everIndependent || prevStage >= 1 || (isIndependent && !isLapse));
+    const pendingLapseRecovery = isLapse ? true : (isIndependent ? false : Boolean(existing.pendingLapseRecovery));
 
     let nextS = prevS;
     let nextD = prevD;
@@ -322,9 +339,9 @@ export function applyVocabularyUsage(
       }
       // Nota científica: si es el mismo día y mismo contexto (práctica masiva), S se mantiene
     } else {
-      // Uso asistido (subtítulo visible, teclado o eco inmediato)
+      // Uso asistido (subtítulo visible, teclado o eco inmediato): acotado a huella inicial (<= 2.5d)
       if (isNewDay) {
-        nextS = Math.min(MAX_STABILITY, Math.max(1.0, prevS * 1.12));
+        nextS = prevS >= 2.5 ? prevS : Math.min(2.5, Math.max(1.0, prevS * 1.12));
         nextD = Math.min(10, prevD + 0.15);
       }
     }
@@ -335,7 +352,7 @@ export function applyVocabularyUsage(
       distinctDaysCount: distinctDays.length,
       contextsCount: contexts.length,
       everIndependent,
-      hadRecentLapse: isLapse,
+      hadRecentLapse: pendingLapseRecovery,
     });
 
     const intervalDays = Math.max(1, Math.round(nextS));
@@ -358,8 +375,9 @@ export function applyVocabularyUsage(
       lastUsedAt: nowMs,
       distinctDays,
       contexts,
-      dueDate: addDaysToDate(intervalDays, new Date(today + 'T12:00:00')),
+      dueDate: addDaysToDate(intervalDays, parseLocalDate(today) || new Date()),
       hadLapse: existing.hadLapse || isLapse,
+      pendingLapseRecovery,
     };
     return updatedList;
   }
@@ -391,8 +409,9 @@ export function applyVocabularyUsage(
     lastUsedAt: nowMs,
     distinctDays: [today],
     contexts: [ctx],
-    dueDate: addDaysToDate(Math.max(1, Math.round(initialS)), new Date(today + 'T12:00:00')),
+    dueDate: addDaysToDate(Math.max(1, Math.round(initialS)), parseLocalDate(today) || new Date()),
     hadLapse: isLapse,
+    pendingLapseRecovery: isLapse,
   };
   updatedList.unshift(created);
   return updatedList;
@@ -426,6 +445,14 @@ export function getOverdueVocabulary(vocabList, limit = 5, today = getTodayDateS
   return scored.slice(0, limit).map((item) => item.piece);
 }
 
+/** Selecciona lemas prioritarios para repaso en charla con respaldo seguro. */
+export function pickReviewLemmas(items = [], limit = 3, fallback = ['fun', 'although', 'dream']) {
+  const due = getOverdueVocabulary(items, limit);
+  if (due.length) return due.map((w) => w.lemma);
+  if (Array.isArray(items) && items.length) return items.slice(0, limit).map((w) => w.lemma);
+  return [...fallback];
+}
+
 export function applyProfileTurn(profile, turn, today = getTodayDateStr()) {
   let currentLevel = profile.currentLevel;
   let streak       = profile.independentSuccessStreak;
@@ -456,11 +483,12 @@ export function applyProfileTurn(profile, turn, today = getTodayDateStr()) {
     }
   }
 
-  const rememberedFacts = [...profile.rememberedFacts];
+  const rememberedFacts = [...(profile.rememberedFacts || [])];
   if (turn.newLearnerFact?.trim().length > 3) {
     const fact = turn.newLearnerFact.trim();
     if (!rememberedFacts.includes(fact)) rememberedFacts.push(fact);
   }
+  const cappedFacts = rememberedFacts.slice(-30);
 
   let capabilities = [...(profile.capabilities || [])];
   if (turn.evidenceType === 'produccion_independiente' && turn.demonstratedLevel >= 1) {
@@ -497,7 +525,7 @@ export function applyProfileTurn(profile, turn, today = getTodayDateStr()) {
     independentSuccessStreak: streak,
     consecutiveBlockages: blockages,
     pacing,
-    rememberedFacts,
+    rememberedFacts: cappedFacts,
     nextTeachingGoal: turn.nextTeachingGoal || profile.nextTeachingGoal,
     capabilities,
     evidenceLog: [
@@ -510,7 +538,7 @@ export function applyProfileTurn(profile, turn, today = getTodayDateStr()) {
         isSpoken: turn.isSpoken,
         subtitlesVisible: turn.subtitlesVisible,
       },
-      ...profile.evidenceLog.slice(0, 49),
+      ...(profile.evidenceLog || []).slice(0, 49),
     ],
   };
 }

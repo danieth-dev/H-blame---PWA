@@ -10,11 +10,13 @@ const DB_NAME = 'hablame_v1';
 const DB_VER  = 1;
 
 let _db = null;
+let _dbPromise = null;
 
 /** Abre (o reutiliza) la conexión. */
 export function openDB() {
   if (_db) return Promise.resolve(_db);
-  return new Promise((resolve, reject) => {
+  if (_dbPromise) return _dbPromise;
+  _dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VER);
 
     req.onupgradeneeded = (e) => {
@@ -44,105 +46,92 @@ export function openDB() {
       }
     };
 
+    req.onblocked = () => console.warn('IndexedDB bloqueada por otra pestaña');
+
     req.onsuccess = (e) => {
       _db = e.target.result;
-      _db.onversionchange = () => { _db.close(); _db = null; };
+      _db.onversionchange = () => {
+        _db?.close();
+        _db = null;
+        _dbPromise = null;
+      };
+      _db.onclose = () => {
+        _db = null;
+        _dbPromise = null;
+      };
       resolve(_db);
     };
 
-    req.onerror = () => reject(req.error);
+    req.onerror = () => {
+      _dbPromise = null;
+      reject(req.error);
+    };
+  });
+  return _dbPromise;
+}
+
+async function withStore(storeName, mode, run) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, mode);
+    const store = tx.objectStore(storeName);
+    let resultReq = null;
+    if (mode === 'readonly') {
+      resultReq = run(store);
+      resultReq.onsuccess = () => resolve(resultReq.result ?? null);
+      resultReq.onerror = () => reject(resultReq.error);
+    } else {
+      run(store);
+      tx.oncomplete = () => resolve();
+    }
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('TX_ABORTED'));
   });
 }
 
 /** Lee un valor del store settings por su clave. */
-export async function getSetting(key) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('settings', 'readonly');
-    const req = tx.objectStore('settings').get(key);
-    req.onsuccess = () => resolve(req.result?.value ?? null);
-    req.onerror  = () => reject(req.error);
-  });
+export function getSetting(key) {
+  return withStore('settings', 'readonly', (s) => s.get(key)).then((r) => r?.value ?? null);
 }
 
 /** Escribe (upsert) un valor en settings. */
-export async function setSetting(key, value) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('settings', 'readwrite');
-    tx.objectStore('settings').put({ key, value });
-    tx.oncomplete = resolve;
-    tx.onerror    = () => reject(tx.error);
-  });
+export function setSetting(key, value) {
+  return withStore('settings', 'readwrite', (s) => s.put({ key, value }));
 }
 
 /** Carga el perfil del aprendiz (languageId = 'en'). */
-export async function getProfile(languageId = 'en') {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('profile', 'readonly');
-    const req = tx.objectStore('profile').get(languageId);
-    req.onsuccess = () => resolve(req.result ?? null);
-    req.onerror   = () => reject(req.error);
-  });
+export function getProfile(languageId = 'en') {
+  return withStore('profile', 'readonly', (s) => s.get(languageId));
 }
 
 /** Guarda (upsert) el perfil. */
-export async function putProfile(profile) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('profile', 'readwrite');
-    tx.objectStore('profile').put(profile);
-    tx.oncomplete = resolve;
-    tx.onerror    = () => reject(tx.error);
-  });
+export function putProfile(profile) {
+  return withStore('profile', 'readwrite', (s) => s.put(profile));
 }
 
 /** Devuelve todo el vocabulario para un languageId. */
-export async function getAllVocabulary(languageId = 'en') {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx  = db.transaction('vocabulary', 'readonly');
-    const idx = tx.objectStore('vocabulary').index('languageId');
-    const req = idx.getAll(languageId);
-    req.onsuccess = () => resolve(req.result ?? []);
-    req.onerror   = () => reject(req.error);
-  });
+export function getAllVocabulary(languageId = 'en') {
+  return withStore('vocabulary', 'readonly', (s) => s.index('languageId').getAll(languageId)).then(
+    (r) => r ?? []
+  );
 }
 
 /** Upsert de una pieza de vocabulario. */
-export async function putVocab(piece) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('vocabulary', 'readwrite');
-    tx.objectStore('vocabulary').put(piece);
-    tx.oncomplete = resolve;
-    tx.onerror    = () => reject(tx.error);
-  });
+export function putVocab(piece) {
+  return withStore('vocabulary', 'readwrite', (s) => s.put(piece));
 }
 
 /** Upsert de varias piezas de vocabulario en una sola transacción. */
-export async function putVocabBatch(pieces) {
-  if (!pieces.length) return;
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('vocabulary', 'readwrite');
-    const store = tx.objectStore('vocabulary');
-    for (const p of pieces) store.put(p);
-    tx.oncomplete = resolve;
-    tx.onerror    = () => reject(tx.error);
+export function putVocabBatch(pieces) {
+  if (!pieces.length) return Promise.resolve();
+  return withStore('vocabulary', 'readwrite', (s) => {
+    for (const p of pieces) s.put(p);
   });
 }
 
 /** Guarda una sesión de conversación. */
-export async function saveSession(session) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('sessions', 'readwrite');
-    tx.objectStore('sessions').add(session);
-    tx.oncomplete = resolve;
-    tx.onerror    = () => reject(tx.error);
-  });
+export function saveSession(session) {
+  return withStore('sessions', 'readwrite', (s) => s.add(session));
 }
 
 /* ──────────────────────────────────────────────
@@ -166,9 +155,8 @@ export async function migrateFromLocalStorage() {
       if (Array.isArray(items)) await putVocabBatch(items);
       localStorage.removeItem('tertulia_vocab_en');
     }
+    await setSetting('ls_migrated', true);
   } catch (e) {
     console.warn('Migración desde localStorage falló:', e);
   }
-
-  await setSetting('ls_migrated', true);
 }

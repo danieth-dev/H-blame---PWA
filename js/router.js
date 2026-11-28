@@ -5,14 +5,15 @@
  *  - Cada pantalla es un contenedor nuevo; al reemplazar HTML, reenganchar controles
  *  - Sesión y ajustes en almacenamiento; recargar no los pierde
  */
-import { openDB, migrateFromLocalStorage, getSetting } from './db.js?v=38';
-import { ensureDefaultApiKey } from './gemini.js?v=38';
-import { loadAndApplyTheme } from './theme.js?v=38';
-import { mountBienvenida } from './views/bienvenida.js?v=38';
-import { mountCharla }     from './views/charla.js?v=38';
-import { mountTemas }      from './views/temas.js?v=38';
-import { mountPalabras }   from './views/palabras.js?v=38';
-import { mountAjustes }    from './views/ajustes.js?v=38';
+import { openDB, migrateFromLocalStorage, getSetting } from './db.js?v=39';
+import { ensureDefaultApiKey } from './gemini.js?v=39';
+import { loadAndApplyTheme } from './theme.js?v=39';
+import { live } from './live.js?v=39';
+import { mountBienvenida } from './views/bienvenida.js?v=39';
+import { mountCharla }     from './views/charla.js?v=39';
+import { mountTemas }      from './views/temas.js?v=39';
+import { mountPalabras }   from './views/palabras.js?v=39';
+import { mountAjustes }    from './views/ajustes.js?v=39';
 
 const ROUTES = {
   '/':         mountBienvenida,
@@ -28,6 +29,7 @@ const viewEl   = document.getElementById('view');
 const btnSettings = document.getElementById('btn-settings');
 
 let currentUnmount = null;
+let renderToken = 0;
 
 function currentRoute() {
   const hash = location.hash.replace(/^#/, '') || '/';
@@ -51,6 +53,7 @@ export function navigate(route, replace = false) {
 }
 
 async function render(route) {
+  const token = ++renderToken;
   if (typeof currentUnmount === 'function') {
     try { currentUnmount(); } catch (_) {}
   }
@@ -65,7 +68,14 @@ async function render(route) {
   viewEl.innerHTML = '';
 
   const mount = ROUTES[route] ?? ROUTES['/charla'];
-  currentUnmount = await mount(viewEl, { navigate }) ?? null;
+  const unmount = (await mount(viewEl, { navigate })) ?? null;
+  if (token !== renderToken) {
+    if (typeof unmount === 'function') {
+      try { unmount(); } catch (_) {}
+    }
+    return;
+  }
+  currentUnmount = unmount;
 }
 
 btnSettings.addEventListener('click', () => navigate('/ajustes'));
@@ -87,14 +97,26 @@ document.addEventListener('contextmenu', (e) => {
 window.addEventListener('hashchange', () => render(currentRoute()));
 
 (async () => {
-  await openDB();
-  await migrateFromLocalStorage();
-  await ensureDefaultApiKey();
-  await loadAndApplyTheme();
+  try {
+    await openDB();
+    await migrateFromLocalStorage();
+    await ensureDefaultApiKey();
+    await loadAndApplyTheme();
 
-  const done = await getSetting('onboardingDone');
-  const route = done ? (currentRoute() === '/' ? '/charla' : currentRoute()) : '/';
-  navigate(route, true);
+    const done = await getSetting('onboardingDone');
+    const route = done ? (currentRoute() === '/' ? '/charla' : currentRoute()) : '/';
+    navigate(route, true);
+  } catch (e) {
+    console.error('Error al iniciar la app:', e);
+    viewEl.innerHTML = `
+      <div class="empty-state">
+        <p style="margin-bottom:14px">No se pudo abrir la base de datos local.</p>
+        <button id="btn-boot-reload" type="button" class="btn btn-gold">Reintentar</button>
+      </div>
+    `;
+    viewEl.querySelector('#btn-boot-reload')?.addEventListener('click', () => location.reload());
+    return;
+  }
 
   if ('serviceWorker' in navigator) {
     let refreshing = false;
@@ -106,19 +128,27 @@ window.addEventListener('hashchange', () => render(currentRoute()));
         location.reload();
       });
     }
+    const activateWaiting = (worker) => {
+      if (!worker) return;
+      if (live.active) {
+        live.addEventListener('stopped', () => worker.postMessage({ type: 'SKIP_WAITING' }), { once: true });
+      } else {
+        worker.postMessage({ type: 'SKIP_WAITING' });
+      }
+    };
     navigator.serviceWorker
       .register('./sw.js', { updateViaCache: 'none' })
       .then((reg) => {
         reg.update().catch(() => {});
         if (reg.waiting && hadController) {
-          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          activateWaiting(reg.waiting);
         }
         reg.addEventListener('updatefound', () => {
           const nw = reg.installing;
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              nw.postMessage({ type: 'SKIP_WAITING' });
+              activateWaiting(nw);
             }
           });
         });

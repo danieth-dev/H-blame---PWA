@@ -15,10 +15,8 @@ import {
   setSetting,
   saveSession,
   getProfile,
-  putProfile,
   getAllVocabulary,
-  putVocabBatch,
-} from '../db.js?v=38';
+} from '../db.js?v=39';
 import {
   apiSendTurn,
   apiRequestHelp,
@@ -26,20 +24,17 @@ import {
   apiSubtitle,
   clearExplainCache,
   deriveQuickStarters,
-} from '../gemini.js?v=38';
-import { pacingInstruction, acceptWords } from '../learning.js?v=38';
+} from '../gemini.js?v=39';
+import { pacingInstruction } from '../learning.js?v=39';
 import {
   getDefaultProfile,
-  applyProfileTurn,
-  applyVocabularyUsage,
   getOverdueVocabulary,
-  detectUsedVocabularyInTurn,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=38';
-import { live } from '../live.js?v=38';
-import { pronounceWithLive } from '../live-pronounce.js?v=38';
-import { speakWordBrowser } from '../tts.js?v=38';
-import { icon, setBtnIconLabel } from '../icons.js?v=38';
+} from '../pedagogy.js?v=39';
+import { live } from '../live.js?v=39';
+import { pronounceWithLive } from '../live-pronounce.js?v=39';
+import { speakWordBrowser } from '../tts.js?v=39';
+import { icon, setBtnIconLabel } from '../icons.js?v=39';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -49,6 +44,8 @@ export async function mountCharla(container, { navigate }) {
   let sessionActive = false;
   let pendingActionAfterAiGrant = null;
   let interests = (await getSetting('interests')) ?? '';
+  let minuteLimitSetting = (await getSetting('minuteLimit')) ?? 10;
+  let sessionStartedAt = null;
   let practiceWords = [];
   let currentTutorBubbleId = null;
   let currentUserBubbleId = null;
@@ -59,6 +56,12 @@ export async function mountCharla(container, { navigate }) {
   let sheetSentence = '';
   let sheetPhonetic = '';
   let sheetSpanishPron = '';
+  let sheetMeaning = '';
+  let sheetExample = '';
+  let wordExplainReady = false;
+  let explainReqSeq = 0;
+  let sendingTyped = false;
+  let unmounted = false;
 
   let hasNewTopic = false;
   try {
@@ -71,6 +74,7 @@ export async function mountCharla(container, { navigate }) {
       const obj = JSON.parse(rawSit);
       situation = obj.situation ?? '';
       situationTitle = obj.title ?? '';
+      sessionStorage.removeItem('hablame_situation');
     }
     const rawPractice = sessionStorage.getItem('hablame_practice_words');
     if (rawPractice) {
@@ -390,9 +394,9 @@ export async function mountCharla(container, { navigate }) {
           Toca <b>Hablar</b> o el teclado para empezar en inglés, español o mezclando los dos.
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:8px">
-          <button type="button" class="starter-pill" data-empty-action="greet">Empezar con saludo</button>
-          <button type="button" class="starter-pill" data-empty-action="srs">Repasar 3 palabras</button>
-          <button type="button" class="starter-pill" data-empty-action="topic">Elegir tema</button>
+          <button type="button" class="help-starter-pill" data-empty-action="greet">Empezar con saludo</button>
+          <button type="button" class="help-starter-pill" data-empty-action="srs">Repasar 3 palabras</button>
+          <button type="button" class="help-starter-pill" data-empty-action="topic">Elegir tema</button>
         </div>
       `;
       empty.querySelector('[data-empty-action="greet"]')?.addEventListener('click', () => {
@@ -562,6 +566,7 @@ export async function mountCharla(container, { navigate }) {
         situation,
         situationTitle,
         sessionActive: live.active || sessionActive,
+        sessionStartedAt: sessionStartedAt ?? live.sessionStartedAt ?? null,
         lastUpdated: Date.now(),
       });
     } catch (e) {
@@ -574,24 +579,35 @@ export async function mountCharla(container, { navigate }) {
     const word = sheetWord;
     const sentence = sheetSentence;
     if (!word) return;
+    const reqId = ++explainReqSeq;
+    wordExplainReady = false;
+    wordPractice.disabled = true;
+    sheetMeaning = '';
+    sheetExample = '';
     wordMeta.textContent = '…';
     wordBody.textContent = 'Buscando significado…';
     wordExample.textContent = '';
     wordRetry.hidden = true;
     try {
       const result = await apiExplainWord({ word, sentence, force });
+      if (unmounted || reqId !== explainReqSeq) return;
       sheetWord = result.word || word;
       sheetPhonetic = result.phonetic || `/${sheetWord.toLowerCase()}/`;
       sheetSpanishPron = result.spanishPronunciation || '';
+      sheetMeaning = result.contextualExplanation || '';
+      sheetExample = result.exampleUsage || '';
       wordTitle.textContent = sheetWord;
       wordSpeak.setAttribute('aria-label', `Escuchar ${sheetWord}`);
       const pos = result.partOfSpeech || 'palabra';
       const pronHint = sheetSpanishPron ? ` · «${sheetSpanishPron}»` : '';
       wordMeta.textContent = `${sheetPhonetic}${pronHint} · ${pos}`;
-      wordBody.textContent = result.contextualExplanation || '';
-      wordExample.textContent = result.exampleUsage || '';
+      wordBody.textContent = sheetMeaning;
+      wordExample.textContent = sheetExample;
       wordRetry.hidden = !result.offline;
+      wordExplainReady = Boolean(sheetMeaning);
+      wordPractice.disabled = !wordExplainReady;
     } catch (err) {
+      if (unmounted || reqId !== explainReqSeq) return;
       console.warn('Explicar palabra falló:', err?.message || err);
       wordMeta.textContent = `/${word.toLowerCase()}/`;
       wordBody.textContent =
@@ -645,9 +661,10 @@ export async function mountCharla(container, { navigate }) {
   });
 
   wordPractice.addEventListener('click', async () => {
+    if (!wordExplainReady) return;
     const word = (sheetWord || wordTitle.textContent || '').trim();
-    const meaningSnap = (wordBody.textContent || '').trim().slice(0, 120);
-    const quoteSnap = (wordExample.textContent || sheetSentence || '').trim().slice(0, 140);
+    const meaningSnap = sheetMeaning.trim().slice(0, 120);
+    const quoteSnap = (sheetExample || sheetSentence || '').trim().slice(0, 140);
     wordBackdrop.hidden = true;
     if (!word) return;
     if (!practiceWords.some((w) => w.toLowerCase() === word.toLowerCase())) {
@@ -655,14 +672,10 @@ export async function mountCharla(container, { navigate }) {
     }
     renderSrsTargetBar();
 
-    // Si aún no está en la libreta SRS, registrarla en Etapa 0 (Nueva / codificación inicial)
-    try {
-      const currentVocab = await getAllVocabulary('en');
-      const exists = currentVocab.some((v) => String(v.lemma || '').toLowerCase() === word.toLowerCase());
-      if (!exists && meaningSnap) {
-        const nextList = applyVocabularyUsage(
-          'en',
-          currentVocab,
+    // Registrar en libreta SRS (Etapa 0 si es nueva) manteniendo sincronizado live._session.vocabList
+    if (meaningSnap) {
+      try {
+        await live.upsertVocabPiece(
           {
             lemma: word.toLowerCase(),
             heardForm: word,
@@ -671,13 +684,10 @@ export async function mountCharla(container, { navigate }) {
             phonetic: sheetPhonetic,
             spanishPronunciation: sheetSpanishPron,
           },
-          false,
-          situationTitle || 'general',
-          false
+          { isIndependent: false, situation: situationTitle || 'general', isLapse: false }
         );
-        await putVocabBatch(nextList);
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     ensureAiPermission(async () => {
       if (live.active && live.ready) {
@@ -773,10 +783,12 @@ export async function mountCharla(container, { navigate }) {
   // ── Eventos del servicio Live ─────────────────────────────────────────
   function onStarted() {
     sessionActive = true;
+    if (!sessionStartedAt) sessionStartedAt = Date.now();
     syncMicButton();
   }
   function onStopped() {
     sessionActive = false;
+    sessionStartedAt = null;
     currentTutorBubbleId = null;
     currentUserBubbleId = null;
     syncMicButton();
@@ -873,6 +885,7 @@ export async function mountCharla(container, { navigate }) {
       [...history].reverse().find((t) => t.speaker === 'tutor' && normLine(t.text) === normLine(text))?.id ||
       [...chatScroll.querySelectorAll('.bubble--tutor')].pop()?.dataset?.turnId;
     if (!text || !turnId) return;
+    if ((await getSetting('aiPermission')) !== 'granted') return;
 
     const key = normLine(text);
     const last = [...history].reverse().find((t) => t.speaker === 'tutor');
@@ -1027,88 +1040,21 @@ export async function mountCharla(container, { navigate }) {
   async function processFlashAssessment(userText, assessment) {
     if (!assessment) return;
     try {
-      const [rawProfile, rawVocab] = await Promise.all([
-        getProfile('en'),
-        getAllVocabulary('en'),
-      ]);
-      let profile = rawProfile || getDefaultProfile('en');
-      let vocabList = rawVocab || [];
       const now = Date.now();
       const tutorLines = history
         .filter((t) => t.speaker === 'tutor')
         .slice(-5)
         .map((t) => ({ text: t.text, at: t.timestamp || now - 10000 }));
-
-      const rawAssessmentWords = Array.isArray(assessment.words) ? [...assessment.words] : [];
-      // Añadir detección determinística de palabras SRS / practiceWords usadas en el texto
-      const detectedSrs = detectUsedVocabularyInTurn(userText, vocabList, practiceWords);
-      for (const d of detectedSrs) {
-        if (!rawAssessmentWords.some((w) => String(w.lemma || '').toLowerCase() === d.lemma)) {
-          rawAssessmentWords.push({
-            lemma: d.lemma,
-            form: d.form,
-            quote: d.quote,
-            meaning: d.meaning,
-            confidence: 0.95,
-            language: 'en',
-            kind: meaningVisible ? 'assisted' : 'independent',
-          });
-        }
-      }
-
-      if (rawAssessmentWords.length) {
-        const accepted = acceptWords({
-          userText,
-          words: rawAssessmentWords,
-          meaningVisible,
-          typed: true,
-          userAt: now,
-          tutorLines,
-          languageId: 'en',
-        });
-        for (const w of accepted) {
-          const existedBefore = vocabList.some(
-            (v) => String(v.lemma || '').toLowerCase() === w.lemma.toLowerCase()
-          );
-          vocabList = applyVocabularyUsage(
-            'en',
-            vocabList,
-            { lemma: w.lemma, heardForm: w.form, quote: w.quote, meaning: w.meaning },
-            w.kind === 'independent',
-            situationTitle || 'general',
-            w.kind === 'lapse'
-          );
-          const updatedItem = vocabList.find(
-            (v) => String(v.lemma || '').toLowerCase() === w.lemma.toLowerCase()
-          );
-          renderWordRewardChip(w.lemma, {
-            review: existedBefore,
-            stability: updatedItem?.stability,
-          });
-        }
-        if (accepted.length) {
-          await putVocabBatch(vocabList);
-        }
-      }
-
-      if (assessment.outcome && Number.isInteger(assessment.suggestedLevel)) {
-        const evMap = {
-          success: 'produccion_independiente',
-          partial: 'produccion_asistida',
-          uncertain: 'incierto',
-          breakdown: 'lapso',
-        };
-        profile = applyProfileTurn(profile, {
-          quote: userText.slice(0, 200),
-          evidenceType: evMap[assessment.outcome] || 'incierto',
-          demonstratedLevel: assessment.suggestedLevel,
-          isSpoken: false,
-          subtitlesVisible: meaningVisible,
-          newLearnerFact: assessment.capability || '',
-          nextTeachingGoal: assessment.nextGoal || '',
-          contextSituation: situationTitle || 'general',
-        });
-        await putProfile(profile);
+      const chips = await live.recordFlashAssessment({
+        userText,
+        assessment,
+        meaningVisible,
+        situationTitle,
+        practiceWords,
+        tutorLines,
+      });
+      for (const c of chips) {
+        renderWordRewardChip(c.lemma, { review: c.review, stability: c.stability });
       }
     } catch (e) {
       console.warn('Error procesando assessment Flash:', e);
@@ -1170,49 +1116,76 @@ export async function mountCharla(container, { navigate }) {
     throw lastErr || new Error('FLASH_FAILED');
   }
 
+  function isSessionOverLimit() {
+    return (
+      !!sessionStartedAt &&
+      Date.now() - sessionStartedAt >= (Number(minuteLimitSetting) || 10) * 60 * 1000
+    );
+  }
+
   async function sendTyped() {
+    if (sendingTyped) return;
     const text = textInput.value.trim();
     if (!text) return;
-    textInput.value = '';
-    typeRow.hidden = true;
-    btnType.classList.remove('btn-circle-lg--active');
-    helpCard.hidden = true;
+    if (isSessionOverLimit()) {
+      renderSystemCard('Se alcanzó el límite de minutos de esta charla.', {
+        id: 'sys_limit',
+        ctaLabel: 'Nueva charla',
+        onCta: () => btnNew.click(),
+      });
+      return;
+    }
 
     ensureAiPermission(async () => {
-      const historyBefore = history.slice();
-      upsertBubble('user', text, { id: `typed_${Date.now()}`, final: true });
-      sessionActive = true;
+      if (sendingTyped) return;
+      sendingTyped = true;
+      btnSend.disabled = true;
+      textInput.value = '';
+      typeRow.hidden = true;
+      btnType.classList.remove('btn-circle-lg--active');
+      helpCard.hidden = true;
 
       try {
-        if (await sendTypedViaLive(text, historyBefore)) {
-          usedHelpInTurn = false;
-          syncMicButton();
-          return;
-        }
-      } catch (e) {
-        console.warn('Live texto falló:', e?.message || e);
-      }
+        const historyBefore = history.slice();
+        upsertBubble('user', text, { id: `typed_${Date.now()}`, final: true });
+        sessionActive = true;
+        if (!sessionStartedAt) sessionStartedAt = Date.now();
+        persistActiveSession();
 
-      try {
-        await sendTypedViaFlash(text, historyBefore);
-      } catch (err) {
-        const noKey = err?.message === 'NO_KEY';
-        const quota = isQuotaError(err);
-        renderSystemCard(
-          noKey
-            ? 'No tienes una clave de API guardada. Ve a Ajustes para añadirla.'
-            : quota
-              ? 'Se agotó la cuota de texto (Flash). Toca Hablar para usar voz en directo.'
-              : 'No pude responder ahora. Inténtalo de nuevo o toca Hablar.',
-          {
-            id: 'sys_err_send',
-            ctaLabel: noKey ? 'Ajustes' : 'Hablar',
-            onCta: () => {
-              if (noKey) navigate('/ajustes');
-              else btnMic.click();
-            },
+        try {
+          if (await sendTypedViaLive(text, historyBefore)) {
+            usedHelpInTurn = false;
+            syncMicButton();
+            return;
           }
-        );
+        } catch (e) {
+          console.warn('Live texto falló:', e?.message || e);
+        }
+
+        try {
+          await sendTypedViaFlash(text, historyBefore);
+        } catch (err) {
+          const noKey = err?.message === 'NO_KEY';
+          const quota = isQuotaError(err);
+          renderSystemCard(
+            noKey
+              ? 'No tienes una clave de API guardada. Ve a Ajustes para añadirla.'
+              : quota
+                ? 'Se agotó la cuota de texto (Flash). Toca Hablar para usar voz en directo.'
+                : 'No pude responder ahora. Inténtalo de nuevo o toca Hablar.',
+            {
+              id: 'sys_err_send',
+              ctaLabel: noKey ? 'Ajustes' : 'Hablar',
+              onCta: () => {
+                if (noKey) navigate('/ajustes');
+                else btnMic.click();
+              },
+            }
+          );
+        }
+      } finally {
+        sendingTyped = false;
+        btnSend.disabled = false;
       }
     });
   }
@@ -1267,6 +1240,7 @@ export async function mountCharla(container, { navigate }) {
     chatScroll.scrollTop = chatScroll.scrollHeight;
 
     try {
+      const hasPerm = (await getSetting('aiPermission')) === 'granted';
       const result = await apiRequestHelp({ lastTutorSpeech: lastLine });
       helpSimpleText.textContent = result.tutorSpeech || 'What do you do to relax?';
       if (result.subtitleTranslation && meaningVisible) {
@@ -1277,7 +1251,7 @@ export async function mountCharla(container, { navigate }) {
         renderStarterPills(result.starters);
       }
       // Si la sesión de voz Live está activa, pedirle también que reformule en voz
-      if (live.active && live.ready && !live.speaking) {
+      if (hasPerm && live.active && live.ready && !live.speaking) {
         live.sendText(
           'Say the last idea again in one simpler short English sentence, then wait. Do not read this note aloud.',
           true
@@ -1305,12 +1279,14 @@ export async function mountCharla(container, { navigate }) {
     if (history.length > 1) {
       await saveSession({ createdAt: Date.now(), turns: history.slice(-100) });
     }
-    if (live.active) await live.stop('new_chat');
     history = [];
     chatScroll.innerHTML = '';
     currentTutorBubbleId = null;
     currentUserBubbleId = null;
     sessionActive = false;
+    sessionStartedAt = null;
+    try { sessionStorage.removeItem('hablame_situation'); } catch (_) {}
+    if (live.active) await live.stop('new_chat');
     await setSetting('activeSession', null);
     renderEmptyStateIfNeeded();
     syncMicButton();
@@ -1322,14 +1298,22 @@ export async function mountCharla(container, { navigate }) {
   // ── Restaurar historial visible (sin auto-conectar mic en recarga) ───
   const savedActive = await getSetting('activeSession');
 
-  if (hasNewTopic && savedActive?.history?.length > 1) {
-    await saveSession({ createdAt: Date.now(), turns: savedActive.history.slice(-100) });
+  if (hasNewTopic && live.active) {
+    await live.stop('topic_change');
+  }
+
+  if (hasNewTopic && savedActive?.history?.length >= 1) {
+    if (savedActive.history.length > 1) {
+      await saveSession({ createdAt: Date.now(), turns: savedActive.history.slice(-100) });
+    }
     await setSetting('activeSession', null);
     history = [];
+    sessionStartedAt = null;
   } else if (!hasNewTopic && savedActive && Array.isArray(savedActive.history) && savedActive.history.length) {
     history = savedActive.history;
     situation = savedActive.situation || situation;
     situationTitle = savedActive.situationTitle || situationTitle;
+    sessionStartedAt = savedActive.sessionStartedAt ?? live.sessionStartedAt ?? null;
     updateSituationLabel();
     for (const turn of history) renderBubbleToDOM(turn);
     sessionActive = !!savedActive.sessionActive;
@@ -1338,6 +1322,7 @@ export async function mountCharla(container, { navigate }) {
   // Si Live sigue activo (navegación interna), sincronizar
   if (live.active) {
     sessionActive = true;
+    if (!sessionStartedAt) sessionStartedAt = live.sessionStartedAt ?? Date.now();
     const sit = live.situation;
     if (sit.situationTitle) {
       situation = sit.situation;
@@ -1369,6 +1354,7 @@ export async function mountCharla(container, { navigate }) {
 
   // Unmount: NO matar Live; solo desuscribir eventos de vista
   return () => {
+    unmounted = true;
     live.removeEventListener('started', onStarted);
     live.removeEventListener('stopped', onStopped);
     live.removeEventListener('listening', onListening);

@@ -2,8 +2,8 @@
  * views/bienvenida.js — Pantalla de bienvenida / onboarding (Rediseño UX IA)
  * Tres pasos claros, clave de API cifrada, interruptor de permiso y botón Empezar a hablar.
  */
-import { setSetting, getSetting } from '../db.js?v=38';
-import { encryptApiKey } from '../gemini.js?v=38';
+import { setSetting, getSetting } from '../db.js?v=39';
+import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=39';
 
 export async function mountBienvenida(container, { navigate }) {
   container.innerHTML = `
@@ -112,7 +112,7 @@ export async function mountBienvenida(container, { navigate }) {
 
   btnEnter.addEventListener('click', async () => {
     errEl.hidden = true;
-    const raw = input.value.trim();
+    const raw = normalizeApiKey(input.value);
 
     if (!raw && existingCipher) {
       await setSetting('aiPermission', permGranted ? 'granted' : 'withdrawn');
@@ -122,15 +122,25 @@ export async function mountBienvenida(container, { navigate }) {
     }
 
     if (!raw) {
+      errEl.textContent = 'Escribe tu clave de Gemini API para continuar.';
       errEl.hidden = false;
       input.focus();
       return;
     }
 
-    const cipher = await encryptApiKey(raw);
-    await setSetting('apiKey', cipher);
-    await setSetting('aiPermission', permGranted ? 'granted' : 'withdrawn');
-    await setSetting('onboardingDone', true);
-    navigate('/charla', true);
+    btnEnter.disabled = true;
+    try {
+      const cipher = await encryptApiKey(raw);
+      await setSetting('apiKey', cipher);
+      await setSetting('aiPermission', permGranted ? 'granted' : 'withdrawn');
+      await setSetting('onboardingDone', true);
+      navigate('/charla', true);
+    } catch (e) {
+      console.warn('Error cifrando clave en bienvenida:', e);
+      errEl.textContent = 'No se pudo cifrar la clave en este origen (requiere HTTPS o localhost).';
+      errEl.hidden = false;
+    } finally {
+      btnEnter.disabled = false;
+    }
   });
 }
