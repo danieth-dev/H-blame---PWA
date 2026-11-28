@@ -1,9 +1,9 @@
 /**
  * views/charla-help.js — Subcontrolador del panel inline "UNA AYUDA" en Charla.
  */
-import { getSetting } from '../db.js?v=43';
-import { apiRequestHelp, deriveQuickStarters } from '../gemini.js?v=43';
-import { live } from '../live.js?v=43';
+import { getSetting } from '../db.js?v=44';
+import { apiRequestHelp, deriveQuickStarters } from '../gemini.js?v=44';
+import { live } from '../live.js?v=44';
 
 export function createHelpPanel(
   container,

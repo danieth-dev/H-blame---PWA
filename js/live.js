@@ -14,8 +14,8 @@ import {
   getAllVocabulary,
   putVocab,
   putVocabBatch,
-} from './db.js?v=43';
-import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord } from './gemini.js?v=43';
+} from './db.js?v=44';
+import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord } from './gemini.js?v=44';
 import {
   getDefaultProfile,
   applyProfileTurn,
@@ -23,10 +23,10 @@ import {
   getOverdueVocabulary,
   detectUsedVocabularyInTurn,
   LEVEL_DESCRIPTIONS,
-} from './pedagogy.js?v=43';
-import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=43';
-import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=43';
-import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=43';
+} from './pedagogy.js?v=44';
+import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=44';
+import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=44';
+import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=44';
 
 const LANG = 'en';
 const INPUT_RATE = 16000;
@@ -435,7 +435,7 @@ class LiveService extends EventTarget {
     this._session.minuteLimit = minuteLimit ?? 10;
     if (options.situation != null) this._session.situation = options.situation;
     if (options.situationTitle != null) this._session.situationTitle = options.situationTitle;
-    if (Array.isArray(options.history)) this._session.history = options.history;
+    if (Array.isArray(options.history)) this._session.history = options.history.slice();
     if (Array.isArray(options.practiceWords)) this._session.practiceWords = options.practiceWords;
     this._historyInjected = false;
   }
@@ -786,7 +786,7 @@ class LiveService extends EventTarget {
     let usedWorklet = false;
     if (this._micCtx.audioWorklet) {
       try {
-        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=43');
+        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=44');
         const worklet = new AudioWorkletNode(this._micCtx, 'pcm-capture-processor');
         worklet.port.onmessage = (ev) => {
           if (ev.data instanceof ArrayBuffer) this._sendPcmBytes(new Uint8Array(ev.data));
@@ -1081,7 +1081,12 @@ class LiveService extends EventTarget {
           changedPieces.push(updatedItem);
           if (!updatedItem.phonetic) piecesToEnrich.push(updatedItem);
         }
-        chips.push({ lemma: w.lemma, review: existedBefore, stability: updatedItem?.stability });
+        chips.push({
+          lemma: w.lemma,
+          review: existedBefore,
+          stability: updatedItem?.stability,
+          stage: updatedItem?.stage,
+        });
       }
       if (changedPieces.length) {
         await putVocabBatch(changedPieces);
@@ -1177,8 +1182,11 @@ class LiveService extends EventTarget {
     if (!known && !args.title) {
       return { ok: false, error: 'Unknown situation id' };
     }
+    if (known && known.situation === this._session.situation) {
+      return { ok: true, title: this._session.situationTitle || known.title };
+    }
     this._session.situation = known?.situation ?? '';
-    this._session.situationTitle = args.title || known?.title || id;
+    this._session.situationTitle = known?.title || args.title || id;
     this._emit('situation', {
       id,
       situation: this._session.situation,

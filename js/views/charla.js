@@ -16,21 +16,21 @@ import {
   saveSession,
   getProfile,
   getAllVocabulary,
-} from '../db.js?v=43';
+} from '../db.js?v=44';
 import {
   apiSendTurn,
   apiSubtitle,
-} from '../gemini.js?v=43';
-import { pacingInstruction } from '../learning.js?v=43';
+} from '../gemini.js?v=44';
+import { pacingInstruction } from '../learning.js?v=44';
 import {
   getDefaultProfile,
   getOverdueVocabulary,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=43';
-import { live } from '../live.js?v=43';
-import { icon, setBtnIconLabel } from '../icons.js?v=43';
-import { createWordSheet } from './charla-word-sheet.js?v=43';
-import { createHelpPanel } from './charla-help.js?v=43';
+} from '../pedagogy.js?v=44';
+import { live } from '../live.js?v=44';
+import { icon, setBtnIconLabel } from '../icons.js?v=44';
+import { createWordSheet } from './charla-word-sheet.js?v=44';
+import { createHelpPanel } from './charla-help.js?v=44';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -372,14 +372,14 @@ export async function mountCharla(container, { navigate }) {
         </div>
       `;
       empty.querySelector('[data-empty-action="greet"]')?.addEventListener('click', () => {
-        ensureAiPermission(() => startLive({ forceGreeting: true }));
+        ensureAiPermission(() => startLive({ forceGreeting: true, skipMic: true }));
       });
       empty.querySelector('[data-empty-action="srs"]')?.addEventListener('click', async () => {
         const vocab = await getAllVocabulary('en');
         const due = getOverdueVocabulary(vocab || [], 3).map((v) => v.lemma);
         practiceWords = due.length ? due : ['fun', 'although', 'dream'];
         renderSrsTargetBar();
-        ensureAiPermission(() => startLive({ forceGreeting: true }));
+        ensureAiPermission(() => startLive({ forceGreeting: true, skipMic: true }));
       });
       empty.querySelector('[data-empty-action="topic"]')?.addEventListener('click', () => {
         navigate('/temas');
@@ -398,7 +398,7 @@ export async function mountCharla(container, { navigate }) {
     return String(text || '')
       .split(/([\p{L}]+(?:['’-][\p{L}]+)*)/u)
       .map((tok, i) =>
-        i % 2 === 1 && tok.length >= 2
+        i % 2 === 1 && tok.length >= 1
           ? `<span class="word-tap">${escHtml(tok)}</span>`
           : escHtml(tok)
       )
@@ -522,8 +522,8 @@ export async function mountCharla(container, { navigate }) {
     return turnId;
   }
 
-  /** Muestra el chip "+1 palabra · <lemma>" o "Memoria ↑ · <lemma>" debajo del turno del usuario. */
-  function renderWordRewardChip(lemma, { review = false, stability = null } = {}) {
+  /** Muestra el chip "+1 palabra · <lemma>", "Memoria ↑ · <lemma>" o "Practicada · <lemma>". */
+  function renderWordRewardChip(lemma, { review = false, stability = null, stage = null } = {}) {
     const clean = String(lemma || '').trim().toLowerCase();
     if (!clean) return;
     if (practiceWords.some((w) => w.toLowerCase() === clean)) {
@@ -536,7 +536,13 @@ export async function mountCharla(container, { navigate }) {
     chip.className = 'word-reward-chip';
     chip.dataset.rewardLemma = clean;
     const daysHint = stability && review ? ` (${Math.max(1, Math.round(stability))}d)` : '';
-    chip.textContent = review ? `Memoria ↑ · ${clean}${daysHint}` : `+1 palabra · ${clean}`;
+    if (!review) {
+      chip.textContent = `+1 palabra · ${clean}`;
+    } else if (stage >= 1) {
+      chip.textContent = `Memoria ↑ · ${clean}${daysHint}`;
+    } else {
+      chip.textContent = `Practicada · ${clean}`;
+    }
     chatScroll.appendChild(chip);
     chatScroll.scrollTop = chatScroll.scrollHeight;
   }
@@ -610,7 +616,7 @@ export async function mountCharla(container, { navigate }) {
     if (!tok) return;
     const word = tok.textContent.trim();
     const sentence = tok.closest('.bubble')?.querySelector('.bubble__text')?.textContent?.trim() ?? '';
-    if (!word || word.length < 2) return;
+    if (!word) return;
     wordSheet.open(word, sentence);
   });
 
@@ -748,6 +754,7 @@ export async function mountCharla(container, { navigate }) {
       renderWordRewardChip(result.lemma, {
         review: !!result.review,
         stability: result.stability,
+        stage: result.stage,
       });
     }
   }
@@ -773,7 +780,7 @@ export async function mountCharla(container, { navigate }) {
       });
       if (final) currentTutorBubbleId = null;
     } else if (role === 'user') {
-      helpPanel.hide();
+      if (final) helpPanel.hide();
       if (turnId) currentUserBubbleId = turnId;
       else if (!currentUserBubbleId) currentUserBubbleId = `live_u_${Date.now()}`;
       upsertBubble('user', full, { id: currentUserBubbleId, final: !!final });
@@ -983,7 +990,7 @@ export async function mountCharla(container, { navigate }) {
         tutorLines,
       });
       for (const c of chips) {
-        renderWordRewardChip(c.lemma, { review: c.review, stability: c.stability });
+        renderWordRewardChip(c.lemma, { review: c.review, stability: c.stability, stage: c.stage });
       }
     } catch (e) {
       console.warn('Error procesando assessment Flash:', e);
