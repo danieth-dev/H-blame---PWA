@@ -2,7 +2,7 @@
  * views/palabras.js — Libreta de palabras + bloque "Tu inglés hoy" (Rediseño UX IA)
  * Tarjetas interactivas con pronunciación (Aoede + fallback TTS) y "Practicar en charla".
  */
-import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=42';
+import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=43';
 import {
   applyVocabularyDecay,
   getDefaultProfile,
@@ -11,11 +11,11 @@ import {
   getTodayDateStr,
   addDaysToDate,
   pickReviewLemmas,
-} from '../pedagogy.js?v=42';
-import { pronounceWithLive } from '../live-pronounce.js?v=42';
-import { speakWordBrowser } from '../tts.js?v=42';
-import { getLocalPhonetics, apiExplainWord } from '../gemini.js?v=42';
-import { icon } from '../icons.js?v=42';
+} from '../pedagogy.js?v=43';
+import { pronounceWithLive } from '../live-pronounce.js?v=43';
+import { speakWordBrowser } from '../tts.js?v=43';
+import { getLocalPhonetics, apiExplainWord } from '../gemini.js?v=43';
+import { icon } from '../icons.js?v=43';
 
 const STAGE_LABEL = ['Nueva', 'Frágil', 'Creciendo', 'Estable'];
 
@@ -145,6 +145,7 @@ export async function mountPalabras(container, { navigate }) {
   async function handleSpeakWord(lemma, btn) {
     if (!lemma || btn.disabled) return;
     btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
     try {
       const perm = await getSetting('aiPermission');
       let ok = false;
@@ -158,6 +159,7 @@ export async function mountPalabras(container, { navigate }) {
       }
     } finally {
       btn.disabled = false;
+      btn.removeAttribute('aria-busy');
     }
   }
 

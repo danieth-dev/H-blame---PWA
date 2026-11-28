@@ -1,10 +1,10 @@
 /**
  * views/charla-word-sheet.js — Subcontrolador de la hoja de palabra en Charla.
  */
-import { apiExplainWord, clearExplainCache } from '../gemini.js?v=42';
-import { live } from '../live.js?v=42';
-import { pronounceWithLive } from '../live-pronounce.js?v=42';
-import { speakWordBrowser } from '../tts.js?v=42';
+import { apiExplainWord, clearExplainCache } from '../gemini.js?v=43';
+import { live } from '../live.js?v=43';
+import { pronounceWithLive } from '../live-pronounce.js?v=43';
+import { speakWordBrowser } from '../tts.js?v=43';
 
 export function createWordSheet(
   container,
@@ -39,11 +39,13 @@ export function createWordSheet(
     example = '';
     metaEl.textContent = '…';
     bodyEl.textContent = 'Buscando significado…';
+    bodyEl.dataset.pending = '1';
     exampleEl.textContent = '';
     retryBtn.hidden = true;
     try {
       const result = await apiExplainWord({ word, sentence, force });
       if (destroyed || reqId !== reqSeq) return;
+      delete bodyEl.dataset.pending;
       word = result.word || word;
       phonetic = result.phonetic || '';
       spanishPron = result.spanishPronunciation || '';
@@ -60,6 +62,7 @@ export function createWordSheet(
       practiceBtn.disabled = !ready;
     } catch (err) {
       if (destroyed || reqId !== reqSeq) return;
+      delete bodyEl.dataset.pending;
       console.warn('Explicar palabra falló:', err?.message || err);
       metaEl.textContent = '';
       bodyEl.textContent =

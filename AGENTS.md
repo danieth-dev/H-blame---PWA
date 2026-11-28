@@ -12,7 +12,7 @@ PWA estática y local-first de conversación en inglés. **No** hay `package.jso
 
 ## Ritual de cache-busting (crítico)
 
-- Versión actual: **42**. Aparece en cada import local de módulo ES (`./db.js?v=42`), en las URLs de CSS/iconos/scripts en `index.html` y en `CACHE_NAME = 'hablame-v42'` en `sw.js`.
+- Versión actual: **43**. Aparece en cada import local de módulo ES (`./db.js?v=43`), en las URLs de CSS/iconos/scripts en `index.html` y en `CACHE_NAME = 'hablame-v43'` en `sw.js`.
 - Al publicar, sube el **mismo** número en todas partes (incluida la nota de versión en `SISTEMA.md`). Mezclar valores de `?v=` crea instancias duplicadas de módulos y rompe el estado compartido (especialmente el singleton `live` y la conexión a la DB).
 - Añade cada nuevo JS/CSS/asset a `PRECACHE` en `sw.js`, o no funcionará offline. `sw.js` no lleva query string.
 - Saltarse el incremento hace que los teléfonos conserven módulos/SW antiguos; commits anteriores corrigieron pantallas en blanco causadas exactamente por esto.

@@ -16,7 +16,7 @@
  *     Solo la producción independiente expande S de forma exponencial; el uso asistido
  *     refuerza la huella inicial y un lapso recalibra D (dificultad) y acorta S.
  */
-import { normalizeSpaces, matchWholeTerm } from './learning.js?v=42';
+import { normalizeSpaces, matchWholeTerm } from './learning.js?v=43';
 
 export function getTodayDateStr(now = new Date()) {
   const y = now.getFullYear();

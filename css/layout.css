@@ -74,7 +74,7 @@
 }
 .bienvenida-error {
   font-size: 13px;
-  color: #E74C3C;
+  color: var(--red-text);
   margin-top: 2px;
 }
 .bienvenida-perm {
@@ -211,9 +211,14 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  transition: transform 0.1s, opacity 0.15s;
+  transition: transform 0.1s, opacity 0.15s, background-color 0.18s, color 0.18s;
+}
+.charla-mic-btn--live {
+  background: var(--red);
+  color: var(--red-ink);
 }
 .charla-mic-btn:active { transform: scale(0.98); }
+.charla-mic-btn:disabled { opacity: 0.72; cursor: wait; }
 
 /* ---------- Temas (Situaciones) ---------- */
 .view-temas {

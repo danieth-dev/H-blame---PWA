@@ -108,6 +108,13 @@ El turpial se lee por contraste, no por un degradado de interfaz.
 - **Blanco puro** (`{colors.white}`): el ojo, nada más. No es color de texto.
 - **Blanco del ala** (`{colors.wing}`): el detalle claro del ala.
 
+### Semantic Accents (Opción A)
+
+Complementan al oro con el trazo tricolor venezolano, calibrados por tema para mantener contraste WCAG AA (`>= 4.5:1`) sin competir con la lectura:
+
+- **Azul de apoyo (`--blue`)**: comprensión y guía (`ES` activo, estado activo y etiqueta de `Una ayuda`, pastilla `Nueva`).
+- **Rojo funcional (`--red`)**: detener grabación de voz (`Detener` cuando el micrófono está abierto), acción destructiva (`Borrar` clave API) y tarjetas o mensajes de error.
+
 ### Named Rules
 
 **The Three Marks Rule.** Negro, oro y crema son la identidad. El naranja solo sombrea el pecho. El blanco solo es el ojo.

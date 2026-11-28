@@ -16,21 +16,21 @@ import {
   saveSession,
   getProfile,
   getAllVocabulary,
-} from '../db.js?v=42';
+} from '../db.js?v=43';
 import {
   apiSendTurn,
   apiSubtitle,
-} from '../gemini.js?v=42';
-import { pacingInstruction } from '../learning.js?v=42';
+} from '../gemini.js?v=43';
+import { pacingInstruction } from '../learning.js?v=43';
 import {
   getDefaultProfile,
   getOverdueVocabulary,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=42';
-import { live } from '../live.js?v=42';
-import { icon, setBtnIconLabel } from '../icons.js?v=42';
-import { createWordSheet } from './charla-word-sheet.js?v=42';
-import { createHelpPanel } from './charla-help.js?v=42';
+} from '../pedagogy.js?v=43';
+import { live } from '../live.js?v=43';
+import { icon, setBtnIconLabel } from '../icons.js?v=43';
+import { createWordSheet } from './charla-word-sheet.js?v=43';
+import { createHelpPanel } from './charla-help.js?v=43';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -85,7 +85,7 @@ export async function mountCharla(container, { navigate }) {
         <button
           id="btn-meaning"
           type="button"
-          class="btn-circle btn-circle--active"
+          class="btn-circle btn-circle--blue"
           aria-pressed="true"
           aria-label="Subtítulos en español activados"
         >ES</button>
@@ -300,6 +300,8 @@ export async function mountCharla(container, { navigate }) {
   }
 
   function syncMicButton() {
+    btnMic.classList.toggle('charla-mic-btn--live', live.active && !live.textOnly);
+    btnMic.disabled = !!live.starting;
     if (live.active) {
       if (live.textOnly) {
         setBtnIconLabel(btnMic, icon.mic({ size: 22 }), 'Hablar');
@@ -311,15 +313,17 @@ export async function mountCharla(container, { navigate }) {
       setBtnIconLabel(btnMic, icon.mic({ size: 22 }), 'Hablar');
     }
 
-    if (!live.active) setVoiceState('off');
-    else if (live.thinking) setVoiceState('thinking');
+    if (!live.active) {
+      if (live.starting) setVoiceState('thinking', 'Conectando…');
+      else setVoiceState('off');
+    } else if (live.thinking) setVoiceState('thinking');
     else if (live.speaking) setVoiceState('speaking');
     else if (live.textOnly) setVoiceState('text');
     else setVoiceState('listening');
   }
 
   function updateMeaningBtn() {
-    btnMeaning.classList.toggle('btn-circle--active', meaningVisible);
+    btnMeaning.classList.toggle('btn-circle--blue', meaningVisible);
     btnMeaning.setAttribute('aria-pressed', meaningVisible ? 'true' : 'false');
     btnMeaning.setAttribute(
       'aria-label',
@@ -401,6 +405,24 @@ export async function mountCharla(container, { navigate }) {
       .join('');
   }
 
+  function setTypingBubble(active) {
+    const existing = chatScroll.querySelector('[data-typing-bubble="1"]');
+    if (!active) {
+      existing?.remove();
+      return;
+    }
+    if (existing) return;
+    clearEmptyState();
+    const div = document.createElement('div');
+    div.className = 'bubble bubble--tutor bubble--typing';
+    div.dataset.typingBubble = '1';
+    div.setAttribute('role', 'status');
+    div.setAttribute('aria-label', 'Háblame está pensando');
+    div.innerHTML = '<span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span>';
+    chatScroll.appendChild(div);
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+  }
+
   function renderBubbleToDOM(turn) {
     clearEmptyState();
     const { speaker, text, subtitle, id, _pendingSubtitle } = turn;
@@ -436,6 +458,7 @@ export async function mountCharla(container, { navigate }) {
    * Crea o actualiza una única burbuja por turno, evitando duplicados.
    */
   function upsertBubble(speaker, text, { subtitle, id, final } = {}) {
+    if (speaker === 'tutor') setTypingBubble(false);
     clearEmptyState();
     let turnId = id || `${Date.now()}_${speaker}`;
 
@@ -481,6 +504,7 @@ export async function mountCharla(container, { navigate }) {
         el.appendChild(sub);
       }
       sub.textContent = subtitle;
+      delete sub.dataset.pending;
       sub.style.display = meaningVisible ? '' : 'none';
     }
 
@@ -518,16 +542,17 @@ export async function mountCharla(container, { navigate }) {
   }
 
   /** Muestra un aviso de sistema (sin fingir que es burbuja hablada por el tutor). */
-  function renderSystemCard(message, { id = '', ctaLabel = '', onCta = null } = {}) {
+  function renderSystemCard(message, { id = '', ctaLabel = '', onCta = null, tone = '' } = {}) {
+    setTypingBubble(false);
     clearEmptyState();
     const cardId = id || `sys_${Date.now()}`;
     let card = chatScroll.querySelector(`[data-sys-id="${cardId}"]`);
     if (!card) {
       card = document.createElement('div');
-      card.className = 'system-card';
       card.dataset.sysId = cardId;
       chatScroll.appendChild(card);
     }
+    card.className = `system-card${tone === 'error' ? ' system-card--error' : ''}`;
     card.innerHTML = `
       <span class="system-card__msg">${escHtml(message)}</span>
       ${ctaLabel ? `<button type="button" class="system-card__btn">${escHtml(ctaLabel)}</button>` : ''}
@@ -633,6 +658,8 @@ export async function mountCharla(container, { navigate }) {
     chatScroll.querySelector('[data-sys-id="sys_nokey"]')?.remove();
 
     const hist = Array.isArray(historyForLive) ? historyForLive : history;
+    btnMic.disabled = true;
+    if (!live.active) setVoiceState('thinking', 'Conectando…');
     try {
       await live.start({
         situation,
@@ -644,13 +671,14 @@ export async function mountCharla(container, { navigate }) {
         skipMic,
       });
       sessionActive = true;
-      syncMicButton();
       await persistActiveSession();
       return live.ready || (await live.waitReady(8000));
     } catch (e) {
-      syncMicButton();
       console.warn('startLive falló:', e?.message || e);
       return false;
+    } finally {
+      btnMic.disabled = false;
+      syncMicButton();
     }
   }
 
@@ -672,6 +700,7 @@ export async function mountCharla(container, { navigate }) {
     sessionStartedAt = null;
     currentTutorBubbleId = null;
     currentUserBubbleId = null;
+    setTypingBubble(false);
     syncMicButton();
     persistActiveSession();
   }
@@ -681,8 +710,13 @@ export async function mountCharla(container, { navigate }) {
     syncMicButton();
   }
   function onThinking(e) {
-    if (e.detail?.active) setVoiceState('thinking');
-    else syncMicButton();
+    if (e.detail?.active) {
+      setVoiceState('thinking');
+      if (!currentTutorBubbleId) setTypingBubble(true);
+    } else {
+      setTypingBubble(false);
+      syncMicButton();
+    }
   }
   function onSpeaking(e) {
     if (e.detail?.active) setVoiceState('speaking');
@@ -792,6 +826,7 @@ export async function mountCharla(container, { navigate }) {
       const { subtitleTranslation } = await apiSubtitle(text);
       if (!subtitleTranslation) {
         if (sub && meaningVisible) {
+          delete sub.dataset.pending;
           sub.textContent = 'Sin traducción. Toca para reintentar.';
           sub.style.display = '';
           sub.style.cursor = 'pointer';
@@ -810,6 +845,7 @@ export async function mountCharla(container, { navigate }) {
     } catch (err) {
       console.warn('Subtítulo falló:', err?.message || err);
       if (sub && meaningVisible) {
+        delete sub.dataset.pending;
         sub.textContent = 'Sin traducción. Toca para reintentar.';
         sub.style.display = '';
         sub.style.cursor = 'pointer';
@@ -826,17 +862,20 @@ export async function mountCharla(container, { navigate }) {
   }
 
   function onError(e) {
+    setTypingBubble(false);
     const code = e.detail?.code || '';
     const msg = e.detail?.message || 'Error de conexión de voz.';
     if (code === 'NO_KEY' || code === 'NO_PERMISSION') {
       renderSystemCard(msg, {
         id: 'sys_err_auth',
+        tone: 'error',
         ctaLabel: 'Ajustes',
         onCta: () => navigate('/ajustes'),
       });
     } else {
       renderSystemCard(msg, {
         id: 'sys_err_conn',
+        tone: 'error',
         ctaLabel: 'Reconectar',
         onCta: () => {
           chatScroll.querySelector('[data-sys-id="sys_err_conn"]')?.remove();
@@ -868,7 +907,9 @@ export async function mountCharla(container, { navigate }) {
 
   // ── Botón Hablar ─────────────────────────────────────────────────────
   btnMic.addEventListener('click', () => {
+    if (btnMic.disabled || live.starting) return;
     ensureAiPermission(async () => {
+      if (btnMic.disabled || live.starting) return;
       if (live.active) {
         if (live.textOnly) {
           try {
@@ -879,6 +920,7 @@ export async function mountCharla(container, { navigate }) {
             console.warn('No se pudo activar el mic:', e?.message || e);
             renderSystemCard('No pude abrir el micrófono. Revisa el permiso del navegador.', {
               id: 'sys_err_mic',
+              tone: 'error',
             });
           }
           return;
@@ -907,6 +949,7 @@ export async function mountCharla(container, { navigate }) {
   }
 
   async function sendTypedViaLive(text, historyBefore) {
+    const wasReady = live.ready;
     if (!live.active && !live.starting) {
       const ok = await startLive({
         skipGreeting: true,
@@ -919,7 +962,7 @@ export async function mountCharla(container, { navigate }) {
     }
     if (!(live.active || live.ready)) return false;
     if (!(await live.waitReady(8000))) return false;
-    await new Promise((r) => setTimeout(r, 300));
+    if (!wasReady) await new Promise((r) => setTimeout(r, 300));
     return !!(await live.sendClientText(text, true));
   }
 
@@ -1035,6 +1078,7 @@ export async function mountCharla(container, { navigate }) {
       try {
         const historyBefore = history.slice();
         upsertBubble('user', text, { id: `typed_${Date.now()}`, final: true });
+        setTypingBubble(true);
         sessionActive = true;
         if (!sessionStartedAt) sessionStartedAt = Date.now();
         persistActiveSession();
@@ -1052,6 +1096,7 @@ export async function mountCharla(container, { navigate }) {
         try {
           await sendTypedViaFlash(text, historyBefore);
         } catch (err) {
+          setTypingBubble(false);
           const noKey = err?.message === 'NO_KEY';
           const quota = isQuotaError(err);
           renderSystemCard(
@@ -1062,6 +1107,7 @@ export async function mountCharla(container, { navigate }) {
                 : 'No pude responder ahora. Inténtalo de nuevo o toca Hablar.',
             {
               id: 'sys_err_send',
+              tone: 'error',
               ctaLabel: noKey ? 'Ajustes' : 'Hablar',
               onCta: () => {
                 if (noKey) navigate('/ajustes');

@@ -16,6 +16,16 @@
   --gold-text:   #FECC22;
   --gold-border: #FECC22;
 
+  --blue:        #2B64CF;
+  --blue-ink:    #FEFAF2;
+  --blue-text:   #7AA9FF;
+  --blue-soft:   rgba(43, 100, 207, 0.22);
+
+  --red:         #CC3430;
+  --red-ink:     #FEFAF2;
+  --red-text:    #F06A64;
+  --red-border:  rgba(240, 106, 100, 0.55);
+
   /* Tipografía */
   --font: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
@@ -39,4 +49,14 @@
   --gold-ink:    #141418;
   --gold-text:   #9A6800;
   --gold-border: #C99B00;
+
+  --blue:        #1E4FA8;
+  --blue-ink:    #FEFAF2;
+  --blue-text:   #1E4FA8;
+  --blue-soft:   #DCE8FF;
+
+  --red:         #C9302C;
+  --red-ink:     #FEFAF2;
+  --red-text:    #B82521;
+  --red-border:  rgba(201, 48, 44, 0.45);
 }
