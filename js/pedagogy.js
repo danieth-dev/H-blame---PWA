@@ -16,7 +16,7 @@
  *     Solo la producción independiente expande S de forma exponencial; el uso asistido
  *     refuerza la huella inicial y un lapso recalibra D (dificultad) y acorta S.
  */
-import { normalizeSpaces, matchWholeTerm } from './learning.js?v=41';
+import { normalizeSpaces, matchWholeTerm } from './learning.js?v=42';
 
 export function getTodayDateStr(now = new Date()) {
   const y = now.getFullYear();
@@ -106,6 +106,9 @@ export function deriveStageFromMemory({
  * Formatea una etiqueta breve de memoria/repaso para la UI (p. ej. "Memoria 91% · repaso en 2 días").
  */
 export function formatMemoryScheduleHint(piece, today = getTodayDateStr()) {
+  if ((piece?.stage ?? 0) === 0) {
+    return 'Recién vista · úsala sin ayuda para fijarla';
+  }
   const elapsed = getElapsedDaysForPiece(piece, today);
   const s = Number(piece?.stability) || DEFAULT_STABILITY_BY_STAGE[piece?.stage || 0] || 1;
   const r = computeRetrievability(elapsed, s);

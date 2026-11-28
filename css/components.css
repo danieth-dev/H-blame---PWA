@@ -361,7 +361,8 @@
 .voice-bars-7 span:nth-child(6) { height: 12px; animation-delay: 0.30s; }
 .voice-bars-7 span:nth-child(7) { height: 8px;  animation-delay: 0.08s; }
 
-.voice-status[data-state="off"] .voice-bars-7 span {
+.voice-status[data-state="off"] .voice-bars-7 span,
+.voice-status[data-state="text"] .voice-bars-7 span {
   background: var(--border);
   transform: scaleY(0.55);
 }
@@ -406,11 +407,16 @@
   overflow: hidden;
 }
 .voice-status__fill {
-  width: 40%;
+  width: 0%;
   height: 4px;
   border-radius: 2px;
   background: var(--gold);
   transition: width 0.35s linear;
+}
+.voice-status[data-state="off"] .voice-status__fill,
+.voice-status[data-state="text"] .voice-status__fill {
+  width: 0% !important;
+  transition: none;
 }
 
 /* ---------- Panel inline "UNA AYUDA" ---------- */

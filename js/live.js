@@ -14,8 +14,8 @@ import {
   getAllVocabulary,
   putVocab,
   putVocabBatch,
-} from './db.js?v=41';
-import { getDecryptedApiKey, buildSystemPrompt } from './gemini.js?v=41';
+} from './db.js?v=42';
+import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord } from './gemini.js?v=42';
 import {
   getDefaultProfile,
   applyProfileTurn,
@@ -23,10 +23,10 @@ import {
   getOverdueVocabulary,
   detectUsedVocabularyInTurn,
   LEVEL_DESCRIPTIONS,
-} from './pedagogy.js?v=41';
-import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=41';
-import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=41';
-import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=41';
+} from './pedagogy.js?v=42';
+import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=42';
+import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=42';
+import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=42';
 
 const LANG = 'en';
 const INPUT_RATE = 16000;
@@ -168,12 +168,14 @@ class LiveService extends EventTarget {
     this._minuteTimer = null;
     this._voiceThinkTimer = null;
     this._lastTickAt = null;
+    this._idlePaused = false;
     this._sessionStartedAt = null;
     this._outputBuf = '';
     this._inputBuf = '';
     this._tutorTurnId = null;
     this._userTurnId = null;
     this._recentTools = new Map();
+    this._phoneticInFlight = new Set();
     this._msgQueue = Promise.resolve();
     this._player = createPcmPlayer({ onDrain: () => this._onAudioDrained() });
     this._session = {
@@ -286,21 +288,24 @@ class LiveService extends EventTarget {
 
       // Saludo inicial o práctica de palabras
       const practiceWords = this._session.practiceWords || [];
-      if (options.skipGreeting || this._skipMic) {
+      const sitTitle = (this._session.situationTitle || '').trim();
+      const hasSituation = !!this._session.situation?.trim();
+      if (options.skipGreeting || (this._skipMic && !options.forceGreeting)) {
         if (this._session.history.length && !this._historyInjected) {
           this._injectHistoryOnce({ silent: !!this._skipMic });
         }
       } else if (practiceWords.length && (!this._session.history.length || options.forceGreeting)) {
         const listStr = practiceWords.slice(0, 3).join(', ');
+        const sitHint = hasSituation ? ` inside the situation "${sitTitle || 'chosen topic'}"` : '';
         this.sendText(
-          `Say a brief warm greeting in English and ask one short question that naturally invites the learner to use one of these words: ${listStr}. Do not mention tools or instructions.`,
+          `Say a brief warm greeting in English${sitHint} and ask one short question that naturally invites the learner to use one of these words: ${listStr}. Do not mention tools or instructions.`,
           true
         );
       } else if (!this._session.history.length || options.forceGreeting) {
-        this.sendText(
-          'Say "Hi!" and ask one short question. Then stop. Speak only that greeting. Do not mention tools or instructions.',
-          true
-        );
+        const greetingPrompt = hasSituation
+          ? `Open the situation "${sitTitle || 'chosen topic'}" directly with a brief warm English greeting and one short in-character question (do not use a generic "How are you doing today?"). Then stop. Speak only that greeting. Do not mention tools or instructions.`
+          : 'Say "Hi!" and ask one short question. Then stop. Speak only that greeting. Do not mention tools or instructions.';
+        this.sendText(greetingPrompt, true);
       } else if (!this._historyInjected) {
         this._injectHistoryOnce();
       }
@@ -331,8 +336,34 @@ class LiveService extends EventTarget {
       } catch (_) {}
     }
 
+    this._flushPendingTutorTurn();
     await this._cleanup(true);
     this._emit('stopped', { reason });
+  }
+
+  setIdlePaused(paused) {
+    this._idlePaused = !!paused;
+    this._lastTickAt = Date.now();
+  }
+
+  _flushPendingTutorTurn() {
+    const tutorText = this._outputBuf.trim();
+    const turnId = this._tutorTurnId;
+    this._outputBuf = '';
+    this._tutorTurnId = null;
+    if (!tutorText || !turnId) return;
+    this._emit('transcript', {
+      role: 'tutor',
+      text: tutorText,
+      partial: false,
+      full: tutorText,
+      final: true,
+      turnId,
+    });
+    const existingIdx = this._session.history.findIndex((h) => h.id === turnId);
+    if (existingIdx >= 0) this._session.history[existingIdx].text = tutorText;
+    else this._session.history.push({ id: turnId, speaker: 'tutor', text: tutorText, timestamp: Date.now() });
+    this._emit('needSubtitle', { text: tutorText, turnId });
   }
 
   /** Texto del usuario o nota de sistema hacia el modelo (si turnComplete). */
@@ -562,7 +593,11 @@ class LiveService extends EventTarget {
         this._emit('thinking', { active: false });
       }
       if (!this._tutorTurnId) this._tutorTurnId = `live_t_${Date.now()}`;
-      this._outputBuf += sc.outputTranscription.text;
+      const chunk = sc.outputTranscription.text;
+      if (/[.!?]$/.test(this._outputBuf) && /^[A-Za-z]/.test(chunk)) {
+        this._outputBuf += ' ';
+      }
+      this._outputBuf += chunk;
       this._emit('transcript', {
         role: 'tutor',
         text: sc.outputTranscription.text,
@@ -593,6 +628,7 @@ class LiveService extends EventTarget {
     }
 
     if (sc.interrupted) {
+      this._flushPendingTutorTurn();
       this._player.flush();
       this._speaking = false;
       this._thinking = false;
@@ -750,7 +786,7 @@ class LiveService extends EventTarget {
     let usedWorklet = false;
     if (this._micCtx.audioWorklet) {
       try {
-        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=41');
+        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=42');
         const worklet = new AudioWorkletNode(this._micCtx, 'pcm-capture-processor');
         worklet.port.onmessage = (ev) => {
           if (ev.data instanceof ArrayBuffer) this._sendPcmBytes(new Uint8Array(ev.data));
@@ -921,19 +957,48 @@ class LiveService extends EventTarget {
     };
   }
 
+  /** Enriquecimiento fonético perezoso en segundo plano sin bloquear la conversación. */
+  async _enrichVocabPhonetics(savedPiece) {
+    const key = String(savedPiece?.lemma || '').trim().toLowerCase();
+    if (!key || savedPiece?.phonetic || this._phoneticInFlight.has(key)) return;
+    this._phoneticInFlight.add(key);
+    try {
+      if ((await getSetting('aiPermission')) !== 'granted') return;
+      const res = await apiExplainWord({ word: key, sentence: savedPiece.quote || '' });
+      if (!res || res.offline || !res.phonetic) return;
+      const target =
+        this._session.vocabList.find((v) => String(v.lemma || '').trim().toLowerCase() === key) ||
+        savedPiece;
+      target.phonetic = res.phonetic;
+      if (res.spanishPronunciation) target.spanishPronunciation = res.spanishPronunciation;
+      await putVocab(target);
+    } catch (_) {
+    } finally {
+      this._phoneticInFlight.delete(key);
+    }
+  }
+
   /** Registra y persiste una pieza de vocabulario manteniendo sincronizado _session.vocabList. */
   async upsertVocabPiece(piece, { isIndependent = false, situation = '', isLapse = false } = {}) {
     if (!this._active && !this._session.vocabList.length) {
       this._session.vocabList = (await getAllVocabulary(LANG)) || [];
     }
-    const targetLemma = String(piece.lemma || '').trim().toLowerCase();
+    const localPhon = !piece.phonetic ? getLocalPhonetics(piece.lemma) : null;
+    const enrichedPiece = localPhon
+      ? {
+          ...piece,
+          phonetic: localPhon.phonetic || '',
+          spanishPronunciation: piece.spanishPronunciation || localPhon.spanishPronunciation || '',
+        }
+      : piece;
+    const targetLemma = String(enrichedPiece.lemma || '').trim().toLowerCase();
     const existedBefore = this._session.vocabList.some(
       (v) => String(v.lemma || '').trim().toLowerCase() === targetLemma
     );
     this._session.vocabList = applyVocabularyUsage(
       LANG,
       this._session.vocabList,
-      piece,
+      enrichedPiece,
       isIndependent,
       situation || this._session.situationTitle || 'general',
       isLapse
@@ -941,7 +1006,10 @@ class LiveService extends EventTarget {
     const savedPiece = this._session.vocabList.find(
       (v) => String(v.lemma || '').trim().toLowerCase() === targetLemma
     );
-    if (savedPiece) await putVocab(savedPiece);
+    if (savedPiece) {
+      await putVocab(savedPiece);
+      if (!savedPiece.phonetic) this._enrichVocabPhonetics(savedPiece);
+    }
     return { piece: savedPiece, existedBefore };
   }
 
@@ -960,6 +1028,7 @@ class LiveService extends EventTarget {
     let vocabList = rawVocab || [];
     const now = Date.now();
     const chips = [];
+    const piecesToEnrich = [];
 
     const rawAssessmentWords = Array.isArray(assessment.words) ? [...assessment.words] : [];
     const detectedSrs = detectUsedVocabularyInTurn(userText, vocabList, practiceWords);
@@ -991,16 +1060,27 @@ class LiveService extends EventTarget {
       for (const w of accepted) {
         const key = w.lemma.toLowerCase();
         const existedBefore = vocabList.some((v) => String(v.lemma || '').toLowerCase() === key);
+        const localPhon = getLocalPhonetics(w.lemma);
         vocabList = applyVocabularyUsage(
           LANG,
           vocabList,
-          { lemma: w.lemma, heardForm: w.form, quote: w.quote, meaning: w.meaning },
+          {
+            lemma: w.lemma,
+            heardForm: w.form,
+            quote: w.quote,
+            meaning: w.meaning,
+            phonetic: localPhon.phonetic || '',
+            spanishPronunciation: localPhon.spanishPronunciation || '',
+          },
           w.kind === 'independent',
           situationTitle || 'general',
           w.kind === 'lapse'
         );
         const updatedItem = vocabList.find((v) => String(v.lemma || '').toLowerCase() === key);
-        if (updatedItem) changedPieces.push(updatedItem);
+        if (updatedItem) {
+          changedPieces.push(updatedItem);
+          if (!updatedItem.phonetic) piecesToEnrich.push(updatedItem);
+        }
         chips.push({ lemma: w.lemma, review: existedBefore, stability: updatedItem?.stability });
       }
       if (changedPieces.length) {
@@ -1024,6 +1104,9 @@ class LiveService extends EventTarget {
 
     this._session.vocabList = vocabList;
     this._session.profile = profile;
+    for (const piece of piecesToEnrich) {
+      this._enrichVocabPhonetics(piece);
+    }
     return chips;
   }
 
@@ -1109,7 +1192,7 @@ class LiveService extends EventTarget {
     this._lastTickAt = Date.now();
     clearInterval(this._idleTimer);
     this._idleTimer = setInterval(() => {
-      if (!this._active || this._speaking || this._thinking) {
+      if (!this._active || this._speaking || this._thinking || this._idlePaused) {
         this._lastTickAt = Date.now();
         return;
       }
@@ -1164,6 +1247,11 @@ class LiveService extends EventTarget {
     this._thinking = false;
     this._setupDone = false;
     this._skipMic = false;
+    this._idlePaused = false;
+    this._outputBuf = '';
+    this._inputBuf = '';
+    this._tutorTurnId = null;
+    this._userTurnId = null;
     clearInterval(this._idleTimer);
     clearTimeout(this._minuteTimer);
     clearTimeout(this._voiceThinkTimer);

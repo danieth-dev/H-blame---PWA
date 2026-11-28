@@ -1,10 +1,10 @@
 /**
  * views/charla-word-sheet.js — Subcontrolador de la hoja de palabra en Charla.
  */
-import { apiExplainWord, clearExplainCache } from '../gemini.js?v=41';
-import { live } from '../live.js?v=41';
-import { pronounceWithLive } from '../live-pronounce.js?v=41';
-import { speakWordBrowser } from '../tts.js?v=41';
+import { apiExplainWord, clearExplainCache } from '../gemini.js?v=42';
+import { live } from '../live.js?v=42';
+import { pronounceWithLive } from '../live-pronounce.js?v=42';
+import { speakWordBrowser } from '../tts.js?v=42';
 
 export function createWordSheet(
   container,
@@ -45,15 +45,14 @@ export function createWordSheet(
       const result = await apiExplainWord({ word, sentence, force });
       if (destroyed || reqId !== reqSeq) return;
       word = result.word || word;
-      phonetic = result.phonetic || `/${word.toLowerCase()}/`;
+      phonetic = result.phonetic || '';
       spanishPron = result.spanishPronunciation || '';
       meaning = result.contextualExplanation || '';
       example = result.exampleUsage || '';
       titleEl.textContent = word;
       speakBtn.setAttribute('aria-label', `Escuchar ${word}`);
       const pos = result.partOfSpeech || 'palabra';
-      const pronHint = spanishPron ? ` · «${spanishPron}»` : '';
-      metaEl.textContent = `${phonetic}${pronHint} · ${pos}`;
+      metaEl.textContent = [phonetic, spanishPron ? `«${spanishPron}»` : '', pos].filter(Boolean).join(' · ');
       bodyEl.textContent = meaning;
       exampleEl.textContent = example;
       retryBtn.hidden = !result.offline;
@@ -62,7 +61,7 @@ export function createWordSheet(
     } catch (err) {
       if (destroyed || reqId !== reqSeq) return;
       console.warn('Explicar palabra falló:', err?.message || err);
-      metaEl.textContent = `/${word.toLowerCase()}/`;
+      metaEl.textContent = '';
       bodyEl.textContent =
         err?.message === 'NO_KEY'
           ? 'No hay clave de API configurada. Ve a Ajustes para añadirla.'

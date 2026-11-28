@@ -36,7 +36,7 @@ export const SITUATIONS_LIST = [
   {
     id: 'travel',
     title: 'Un viaje',
-    subtitle: 'El camino, no el horario inventado',
+    subtitle: 'Destino, transporte y planes',
     iconName: 'train',
     color: '#EEF3FA',
     colorTinta: '#222c38',
@@ -46,7 +46,7 @@ export const SITUATIONS_LIST = [
   {
     id: 'today',
     title: 'El mundo de hoy',
-    subtitle: 'Solo lo que la búsqueda devuelva',
+    subtitle: 'Noticias y temas de actualidad',
     iconName: 'news',
     color: '#FFFDE8',
     colorTinta: '#363020',

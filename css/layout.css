@@ -375,12 +375,10 @@
 
 .filter-chips-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
   padding-bottom: 2px;
 }
-.filter-chips-row::-webkit-scrollbar { display: none; }
 
 .word-list {
   display: flex;

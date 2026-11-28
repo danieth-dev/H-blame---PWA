@@ -1,13 +1,13 @@
 /**
  * views/charla-help.js — Subcontrolador del panel inline "UNA AYUDA" en Charla.
  */
-import { getSetting } from '../db.js?v=41';
-import { apiRequestHelp, deriveQuickStarters } from '../gemini.js?v=41';
-import { live } from '../live.js?v=41';
+import { getSetting } from '../db.js?v=42';
+import { apiRequestHelp, deriveQuickStarters } from '../gemini.js?v=42';
+import { live } from '../live.js?v=42';
 
 export function createHelpPanel(
   container,
-  { getLastTutorLine, isMeaningVisible, onSelectStarter, onUsedHelp, scrollToBottom }
+  { getLastTutorLine, isMeaningVisible, onSelectStarter, onUsedHelp, onToggle = null, scrollToBottom }
 ) {
   const card       = container.querySelector('#help-card');
   const closeBtn   = container.querySelector('#help-card-close');
@@ -15,6 +15,11 @@ export function createHelpPanel(
   const simpleSub  = container.querySelector('#help-simple-sub');
   const startersEl = container.querySelector('#help-starters');
   const triggerBtn = container.querySelector('#btn-help');
+
+  function setOpen(open) {
+    card.hidden = !open;
+    onToggle?.(open);
+  }
 
   function renderStarters(starters) {
     startersEl.innerHTML = '';
@@ -30,13 +35,11 @@ export function createHelpPanel(
     }
   }
 
-  closeBtn.addEventListener('click', () => {
-    card.hidden = true;
-  });
+  closeBtn.addEventListener('click', () => setOpen(false));
 
   triggerBtn.addEventListener('click', async () => {
     if (!card.hidden) {
-      card.hidden = true;
+      setOpen(false);
       return;
     }
     onUsedHelp();
@@ -45,7 +48,7 @@ export function createHelpPanel(
     simpleText.textContent = 'Simplificando la pregunta…';
     simpleSub.hidden = true;
     renderStarters(deriveQuickStarters(lastLine));
-    card.hidden = false;
+    setOpen(true);
     scrollToBottom();
 
     try {
@@ -73,7 +76,10 @@ export function createHelpPanel(
 
   return {
     hide() {
-      card.hidden = true;
+      setOpen(false);
+    },
+    isOpen() {
+      return !card.hidden;
     },
   };
 }

@@ -2,7 +2,7 @@
  * views/palabras.js — Libreta de palabras + bloque "Tu inglés hoy" (Rediseño UX IA)
  * Tarjetas interactivas con pronunciación (Aoede + fallback TTS) y "Practicar en charla".
  */
-import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=41';
+import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=42';
 import {
   applyVocabularyDecay,
   getDefaultProfile,
@@ -11,11 +11,11 @@ import {
   getTodayDateStr,
   addDaysToDate,
   pickReviewLemmas,
-} from '../pedagogy.js?v=41';
-import { pronounceWithLive } from '../live-pronounce.js?v=41';
-import { speakWordBrowser } from '../tts.js?v=41';
-import { getLocalPhonetics } from '../gemini.js?v=41';
-import { icon } from '../icons.js?v=41';
+} from '../pedagogy.js?v=42';
+import { pronounceWithLive } from '../live-pronounce.js?v=42';
+import { speakWordBrowser } from '../tts.js?v=42';
+import { getLocalPhonetics, apiExplainWord } from '../gemini.js?v=42';
+import { icon } from '../icons.js?v=42';
 
 const STAGE_LABEL = ['Nueva', 'Frágil', 'Creciendo', 'Estable'];
 
@@ -184,9 +184,9 @@ export async function mountPalabras(container, { navigate }) {
       const stage = Number.isInteger(item.stage) ? item.stage : 0;
       const scheduleHint = formatMemoryScheduleHint(item);
       const localPhon = getLocalPhonetics(item.lemma);
-      const ipa = item.phonetic || localPhon.phonetic || `/${item.lemma}/`;
+      const ipa = item.phonetic || localPhon.phonetic || '';
       const spPron = item.spanishPronunciation || localPhon.spanishPronunciation || '';
-      const phonText = spPron ? `${ipa} · «${spPron}»` : ipa;
+      const phonText = ipa && spPron ? `${ipa} · «${spPron}»` : (ipa || (spPron ? `«${spPron}»` : ''));
       const card = document.createElement('div');
       card.className = 'word-card';
       card.innerHTML = `
@@ -194,7 +194,7 @@ export async function mountPalabras(container, { navigate }) {
           <div class="flex-1">
             <div class="word-card__lemma-row">
               <div class="word-card__lemma">${escHtml(item.lemma)}</div>
-              <span class="word-card__phon">${escHtml(phonText)}</span>
+              ${phonText ? `<span class="word-card__phon">${escHtml(phonText)}</span>` : ''}
             </div>
             <div class="word-card__meaning">
               ${escHtml(item.meaning)}${item.quote ? ` · <em>${escHtml(item.quote)}</em>` : ''}
@@ -295,6 +295,31 @@ export async function mountPalabras(container, { navigate }) {
 
     loading.hidden = true;
     hydrateAndRender(items, activeProfile);
+
+    const missingPhon = items
+      .filter((it) => !it.phonetic && !getLocalPhonetics(it.lemma).phonetic)
+      .slice(0, 5);
+    if (missingPhon.length) {
+      (async () => {
+        try {
+          if ((await getSetting('aiPermission')) !== 'granted') return;
+          const enriched = [];
+          for (const it of missingPhon) {
+            if (!container.isConnected) return;
+            const res = await apiExplainWord({ word: it.lemma, sentence: it.quote || '' });
+            if (res && !res.offline && res.phonetic) {
+              it.phonetic = res.phonetic;
+              if (res.spanishPronunciation) it.spanishPronunciation = res.spanishPronunciation;
+              enriched.push(it);
+            }
+          }
+          if (enriched.length && container.isConnected) {
+            await putVocabBatch(enriched);
+            renderList();
+          }
+        } catch (_) {}
+      })();
+    }
   } catch (e) {
     loading.hidden = true;
     empty.hidden = false;

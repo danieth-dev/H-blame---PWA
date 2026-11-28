@@ -16,21 +16,21 @@ import {
   saveSession,
   getProfile,
   getAllVocabulary,
-} from '../db.js?v=41';
+} from '../db.js?v=42';
 import {
   apiSendTurn,
   apiSubtitle,
-} from '../gemini.js?v=41';
-import { pacingInstruction } from '../learning.js?v=41';
+} from '../gemini.js?v=42';
+import { pacingInstruction } from '../learning.js?v=42';
 import {
   getDefaultProfile,
   getOverdueVocabulary,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=41';
-import { live } from '../live.js?v=41';
-import { icon, setBtnIconLabel } from '../icons.js?v=41';
-import { createWordSheet } from './charla-word-sheet.js?v=41';
-import { createHelpPanel } from './charla-help.js?v=41';
+} from '../pedagogy.js?v=42';
+import { live } from '../live.js?v=42';
+import { icon, setBtnIconLabel } from '../icons.js?v=42';
+import { createWordSheet } from './charla-word-sheet.js?v=42';
+import { createHelpPanel } from './charla-help.js?v=42';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -142,7 +142,7 @@ export async function mountCharla(container, { navigate }) {
             id="text-input"
             class="charla-type-input selectable"
             type="text"
-            placeholder="Responde en inglés, español o mezclado…"
+            placeholder="Escribe en inglés o español…"
             aria-label="Respuesta escrita"
           />
           <button id="btn-send" class="btn btn-gold btn--md" type="button">
@@ -285,7 +285,7 @@ export async function mountCharla(container, { navigate }) {
   btnChangeTopic.addEventListener('click', () => navigate('/temas'));
 
   function setVoiceState(state, customText = '') {
-    voiceStatus.dataset.state = state === 'text' ? 'listening' : state;
+    voiceStatus.dataset.state = state;
     const labels = {
       off: 'Toca Hablar para conversar',
       listening: 'Tu turno · te escucho',
@@ -294,11 +294,7 @@ export async function mountCharla(container, { navigate }) {
       text: 'Modo texto · escribe o toca Hablar',
     };
     liveBannerText.textContent = customText || labels[state] || labels.off;
-    if (state === 'listening') {
-      if (!idleBarFill.style.width || idleBarFill.style.width === '0%') {
-        idleBarFill.style.width = '40%';
-      }
-    } else {
+    if (state !== 'listening' && state !== 'warn') {
       idleBarFill.style.width = '0%';
     }
   }
@@ -396,9 +392,9 @@ export async function mountCharla(container, { navigate }) {
 
   function decorateTappableWords(text) {
     return String(text || '')
-      .split(/\b/)
-      .map((tok) =>
-        /[A-Za-z]{2,}/.test(tok)
+      .split(/([\p{L}]+(?:['’-][\p{L}]+)*)/u)
+      .map((tok, i) =>
+        i % 2 === 1 && tok.length >= 2
           ? `<span class="word-tap">${escHtml(tok)}</span>`
           : escHtml(tok)
       )
@@ -407,17 +403,25 @@ export async function mountCharla(container, { navigate }) {
 
   function renderBubbleToDOM(turn) {
     clearEmptyState();
-    const { speaker, text, subtitle, id } = turn;
+    const { speaker, text, subtitle, id, _pendingSubtitle } = turn;
     const div = document.createElement('div');
     div.className = `bubble bubble--${speaker} selectable`;
     div.dataset.turnId = id;
     if (speaker === 'tutor') {
       div.innerHTML = `<span class="bubble__text">${decorateTappableWords(text)}</span>`;
+      const textSpan = div.querySelector('.bubble__text');
+      if (textSpan) textSpan.dataset.rawText = text;
       if (subtitle) {
         const sub = document.createElement('div');
         sub.className = 'bubble__subtitle';
         sub.textContent = subtitle;
         if (!meaningVisible) sub.style.display = 'none';
+        div.appendChild(sub);
+      } else if (_pendingSubtitle && meaningVisible) {
+        const sub = document.createElement('div');
+        sub.className = 'bubble__subtitle';
+        sub.textContent = 'Traduciendo…';
+        sub.dataset.pending = '1';
         div.appendChild(sub);
       }
     } else {
@@ -451,7 +455,7 @@ export async function mountCharla(container, { navigate }) {
 
     if (!el) {
       const turn = { id: turnId, speaker, text, subtitle: subtitle || '', timestamp: Date.now() };
-      renderBubbleToDOM(turn);
+      renderBubbleToDOM({ ...turn, _pendingSubtitle: speaker === 'tutor' && !subtitle });
       if (final) {
         history.push(turn);
         persistActiveSession();
@@ -461,7 +465,10 @@ export async function mountCharla(container, { navigate }) {
 
     const textSpan = el.querySelector('.bubble__text');
     if (speaker === 'tutor') {
-      textSpan.innerHTML = decorateTappableWords(text);
+      if (textSpan.dataset.rawText !== text) {
+        textSpan.innerHTML = decorateTappableWords(text);
+        textSpan.dataset.rawText = text;
+      }
     } else {
       textSpan.textContent = text;
     }
@@ -560,7 +567,11 @@ export async function mountCharla(container, { navigate }) {
         if (live.active && live.ready) {
           await live.requestPracticeWords([word]);
         } else {
-          await startLive({ forceGreeting: history.length === 0 });
+          await startLive({
+            skipMic: true,
+            skipGreeting: history.length > 0,
+            forceGreeting: history.length === 0,
+          });
           if (live.ready && history.length > 0) {
             await live.requestPracticeWords([word]);
           }
@@ -628,8 +639,8 @@ export async function mountCharla(container, { navigate }) {
         situationTitle,
         history: hist,
         practiceWords,
-        forceGreeting: skipGreeting || skipMic ? false : forceGreeting || hist.length === 0,
-        skipGreeting: skipGreeting || skipMic,
+        forceGreeting: skipGreeting ? false : forceGreeting || (!skipMic && hist.length === 0),
+        skipGreeting: !!skipGreeting,
         skipMic,
       });
       sessionActive = true;
@@ -681,7 +692,7 @@ export async function mountCharla(container, { navigate }) {
   function onIdleTick(e) {
     if (!live.active || live.speaking || live.thinking || live.textOnly) return;
     const { idleMs = 0, checkInMs = 15000, closeMs = 30000, reminded = false } = e.detail || {};
-    const pct = Math.min(100, Math.max(18, Math.round((idleMs / closeMs) * 100)));
+    const pct = Math.min(100, Math.max(0, Math.round((idleMs / closeMs) * 100)));
     idleBarFill.style.width = `${pct}%`;
 
     const preWarnMs = Math.max(10000, checkInMs - 5000); // 10s: aviso previo a los 15s
@@ -879,11 +890,16 @@ export async function mountCharla(container, { navigate }) {
     });
   });
 
+  function syncIdlePause() {
+    live.setIdlePaused(!typeRow.hidden || helpPanel.isOpen());
+  }
+
   // ── Botón Escribir y envío de texto ──────────────────────────────────
   btnType.addEventListener('click', () => {
     typeRow.hidden = !typeRow.hidden;
     btnType.classList.toggle('btn-circle-lg--active', !typeRow.hidden);
     if (!typeRow.hidden) textInput.focus();
+    syncIdlePause();
   });
 
   function isQuotaError(err) {
@@ -1014,6 +1030,7 @@ export async function mountCharla(container, { navigate }) {
       typeRow.hidden = true;
       btnType.classList.remove('btn-circle-lg--active');
       helpPanel.hide();
+      syncIdlePause();
 
       try {
         const historyBefore = history.slice();
@@ -1061,6 +1078,7 @@ export async function mountCharla(container, { navigate }) {
   }
 
   btnSend.addEventListener('click', sendTyped);
+  textInput.addEventListener('input', syncIdlePause);
   textInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -1076,12 +1094,15 @@ export async function mountCharla(container, { navigate }) {
     },
     isMeaningVisible: () => meaningVisible,
     onUsedHelp: () => { usedHelpInTurn = true; },
+    onToggle: syncIdlePause,
     onSelectStarter: (prefix) => {
       typeRow.hidden = false;
       btnType.classList.add('btn-circle-lg--active');
       textInput.value = prefix;
       textInput.focus();
       textInput.setSelectionRange(prefix.length, prefix.length);
+      helpPanel.hide();
+      syncIdlePause();
     },
     scrollToBottom: () => { chatScroll.scrollTop = chatScroll.scrollHeight; },
   });
@@ -1103,6 +1124,9 @@ export async function mountCharla(container, { navigate }) {
       await saveSession({ createdAt: Date.now(), turns: history.slice(-100) });
     }
     history = [];
+    practiceWords = [];
+    completedTargets.clear();
+    renderSrsTargetBar();
     chatScroll.innerHTML = '';
     currentTutorBubbleId = null;
     currentUserBubbleId = null;
@@ -1113,13 +1137,11 @@ export async function mountCharla(container, { navigate }) {
     await setSetting('activeSession', null);
     renderEmptyStateIfNeeded();
     syncMicButton();
-    ensureAiPermission(async () => {
-      await startLive({ forceGreeting: true });
-    });
   });
 
   // ── Restaurar historial visible (sin auto-conectar mic en recarga) ───
   const savedActive = await getSetting('activeSession');
+  const wasVoiceActive = live.active && !live.textOnly;
 
   if (hasNewTopic && live.active) {
     await live.stop('topic_change');
@@ -1168,7 +1190,14 @@ export async function mountCharla(container, { navigate }) {
     });
   } else if (hasNewTopic || practiceWords.length) {
     ensureAiPermission(async () => {
-      await startLive({ forceGreeting: history.length === 0 });
+      await startLive({
+        forceGreeting: history.length === 0,
+        skipGreeting: history.length > 0,
+        skipMic: !wasVoiceActive,
+      });
+      if (live.ready && history.length > 0 && practiceWords.length) {
+        await live.requestPracticeWords(practiceWords);
+      }
     });
   }
 
@@ -1177,6 +1206,7 @@ export async function mountCharla(container, { navigate }) {
 
   // Unmount: NO matar Live; solo desuscribir eventos de vista
   return () => {
+    live.setIdlePaused(false);
     live.removeEventListener('started', onStarted);
     live.removeEventListener('stopped', onStopped);
     live.removeEventListener('listening', onListening);
