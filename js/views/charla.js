@@ -17,22 +17,22 @@ import {
   getProfile,
   putProfile,
   getAllVocabulary,
-} from '../db.js?v=51';
+} from '../db.js?v=52';
 import {
   apiSendTurn,
   apiSubtitle,
-} from '../gemini.js?v=51';
-import { pacingInstruction } from '../learning.js?v=51';
+} from '../gemini.js?v=52';
+import { pacingInstruction } from '../learning.js?v=52';
 import {
   getDefaultProfile,
   pickReviewLemmas,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=51';
-import { live } from '../live.js?v=51';
-import { pomodoro } from '../pomodoro.js?v=51';
-import { icon, setBtnIconLabel } from '../icons.js?v=51';
-import { createWordSheet } from './charla-word-sheet.js?v=51';
-import { createHelpPanel } from './charla-help.js?v=51';
+} from '../pedagogy.js?v=52';
+import { live } from '../live.js?v=52';
+import { pomodoro } from '../pomodoro.js?v=52';
+import { icon, setBtnIconLabel } from '../icons.js?v=52';
+import { createWordSheet } from './charla-word-sheet.js?v=52';
+import { createHelpPanel } from './charla-help.js?v=52';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -378,6 +378,7 @@ export async function mountCharla(container, { navigate }) {
   const situationLabel     = container.querySelector('#situation-label');
   const btnChangeTopic     = container.querySelector('#btn-change-topic');
   const voiceStatus        = container.querySelector('#voice-status');
+  const voiceBars          = container.querySelector('.voice-bars-7');
   const liveBannerText     = container.querySelector('#live-banner-text');
   const idleBarFill        = container.querySelector('#idle-bar-fill');
   const aiPermBackdrop     = container.querySelector('#ai-perm-backdrop');
@@ -424,6 +425,9 @@ export async function mountCharla(container, { navigate }) {
       text: 'Modo texto · escribe o toca Hablar',
     };
     liveBannerText.textContent = customText || labels[state] || labels.off;
+    if (state !== 'listening') {
+      voiceBars?.style.setProperty('--mic-level', '0');
+    }
     if (state !== 'listening' && state !== 'warn') {
       idleBarFill.style.width = '0%';
     }
@@ -843,9 +847,14 @@ export async function mountCharla(container, { navigate }) {
     sessionStartedAt = null;
     currentTutorBubbleId = null;
     currentUserBubbleId = null;
+    voiceBars?.style.setProperty('--mic-level', '0');
     setTypingBubble(false);
     syncMicButton();
     persistActiveSession();
+  }
+  function onMicLevel(e) {
+    const level = Math.max(0, Math.min(1, Number(e.detail?.level) || 0));
+    voiceBars?.style.setProperty('--mic-level', level.toFixed(2));
   }
   function onListening(e) {
     if (e.detail?.active) setVoiceState('listening');
@@ -1039,6 +1048,7 @@ export async function mountCharla(container, { navigate }) {
 
   live.addEventListener('started', onStarted);
   live.addEventListener('stopped', onStopped);
+  live.addEventListener('micLevel', onMicLevel);
   live.addEventListener('listening', onListening);
   live.addEventListener('thinking', onThinking);
   live.addEventListener('speaking', onSpeaking);
@@ -1570,6 +1580,7 @@ export async function mountCharla(container, { navigate }) {
     live.setIdlePaused(false);
     live.removeEventListener('started', onStarted);
     live.removeEventListener('stopped', onStopped);
+    live.removeEventListener('micLevel', onMicLevel);
     live.removeEventListener('listening', onListening);
     live.removeEventListener('thinking', onThinking);
     live.removeEventListener('speaking', onSpeaking);

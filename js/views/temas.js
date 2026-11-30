@@ -1,11 +1,11 @@
 ﻿/**
  * views/temas.js — Selector de situación + tarjeta dorada "Para hoy" (Rediseño UX IA)
  */
-import { icon } from '../icons.js?v=51';
-import { THEME_TINTA, normalizeTheme } from '../theme.js?v=51';
-import { getAllVocabulary } from '../db.js?v=51';
-import { applyVocabularyDecay, pickReviewLemmas } from '../pedagogy.js?v=51';
-import { SITUATIONS_LIST } from '../situations.js?v=51';
+import { icon } from '../icons.js?v=52';
+import { THEME_TINTA, normalizeTheme } from '../theme.js?v=52';
+import { getAllVocabulary } from '../db.js?v=52';
+import { applyVocabularyDecay, pickReviewLemmas } from '../pedagogy.js?v=52';
+import { SITUATIONS_LIST } from '../situations.js?v=52';
 
 function themeCardColor(theme) {
   const mode = normalizeTheme(document.documentElement.getAttribute('data-theme'));

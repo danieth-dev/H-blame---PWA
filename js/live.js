@@ -14,8 +14,8 @@ import {
   getAllVocabulary,
   putVocab,
   putVocabBatch,
-} from './db.js?v=51';
-import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord, apiAssessTurn } from './gemini.js?v=51';
+} from './db.js?v=52';
+import { getDecryptedApiKey, buildSystemPrompt, getLocalPhonetics, apiExplainWord, apiAssessTurn } from './gemini.js?v=52';
 import {
   getDefaultProfile,
   applyProfileTurn,
@@ -23,10 +23,10 @@ import {
   getOverdueVocabulary,
   detectUsedVocabularyInTurn,
   LEVEL_DESCRIPTIONS,
-} from './pedagogy.js?v=51';
-import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=51';
-import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=51';
-import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer } from './live-audio.js?v=51';
+} from './pedagogy.js?v=52';
+import { advanceIdle, acceptWords, pacingInstruction, CHECK_IN_MS, IDLE_CLOSE_MS } from './learning.js?v=52';
+import { SITUATIONS_BY_ID, SITUATION_IDS_STR } from './situations.js?v=52';
+import { LIVE_WS_PATH, buildLiveSetup, createPcmPlayer, downsampleTo16k, computePcmRms } from './live-audio.js?v=52';
 
 const LANG = 'en';
 const INPUT_RATE = 16000;
@@ -132,26 +132,6 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function downsampleTo16k(float32, fromRate) {
-  if (fromRate === INPUT_RATE) {
-    const pcm = new Int16Array(float32.length);
-    for (let i = 0; i < float32.length; i++) {
-      const s = Math.max(-1, Math.min(1, float32[i]));
-      pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-    }
-    return pcm;
-  }
-  const ratio = fromRate / INPUT_RATE;
-  const newLen = Math.floor(float32.length / ratio);
-  const pcm = new Int16Array(newLen);
-  for (let i = 0; i < newLen; i++) {
-    const idx = Math.floor(i * ratio);
-    const s = Math.max(-1, Math.min(1, float32[idx] || 0));
-    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-  }
-  return pcm;
-}
-
 class LiveService extends EventTarget {
   constructor() {
     super();
@@ -166,7 +146,10 @@ class LiveService extends EventTarget {
     this._micCtx = null;
     this._micNode = null;
     this._micSource = null;
+    this._micFilters = [];
     this._micDenials = 0;
+    this._echoHoldUntil = 0;
+    this._lastMicLevelAt = 0;
     this._idleClock = { idleMs: 0, reminded: false };
     this._idleTimer = null;
     this._minuteTimer = null;
@@ -795,7 +778,9 @@ class LiveService extends EventTarget {
     if (!this._active) return;
     if (this._speaking) {
       this._speaking = false;
+      this._echoHoldUntil = Date.now() + 280;
       this._emit('speaking', { active: false });
+      this._emit('micLevel', { level: 0 });
     }
     if (!this._skipMic && !this._thinking) {
       this._listening = true;
@@ -863,13 +848,28 @@ class LiveService extends EventTarget {
       await this._micCtx.resume().catch(() => {});
     }
     this._micSource = this._micCtx.createMediaStreamSource(this._micStream);
+    const hp = this._micCtx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 85;
+    hp.Q.value = 0.707;
+    const lp = this._micCtx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 7200;
+    lp.Q.value = 0.707;
+    this._micFilters = [hp, lp];
+
     let usedWorklet = false;
     if (this._micCtx.audioWorklet) {
       try {
-        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=51');
+        await this._micCtx.audioWorklet.addModule('./js/pcm-worklet.js?v=52');
         const worklet = new AudioWorkletNode(this._micCtx, 'pcm-capture-processor');
         worklet.port.onmessage = (ev) => {
-          if (ev.data instanceof ArrayBuffer) this._sendPcmBytes(new Uint8Array(ev.data));
+          const data = ev.data;
+          if (data instanceof ArrayBuffer) {
+            this._sendPcmBytes(new Uint8Array(data), 0);
+          } else if (data?.pcm instanceof ArrayBuffer) {
+            this._sendPcmBytes(new Uint8Array(data.pcm), Number(data.rms) || 0);
+          }
         };
         this._micNode = worklet;
         usedWorklet = true;
@@ -881,19 +881,35 @@ class LiveService extends EventTarget {
       this._micNode = this._micCtx.createScriptProcessor(4096, 1, 1);
       this._micNode.onaudioprocess = (e) => {
         const input = e.inputBuffer.getChannelData(0);
-        const pcm = downsampleTo16k(input, this._micCtx.sampleRate);
-        this._sendPcmBytes(new Uint8Array(pcm.buffer));
+        const pcm = downsampleTo16k(input, this._micCtx.sampleRate, INPUT_RATE);
+        this._sendPcmBytes(new Uint8Array(pcm.buffer), computePcmRms(pcm));
       };
     }
     const mute = this._micCtx.createGain();
     mute.gain.value = 0;
-    this._micSource.connect(this._micNode);
+    this._micSource.connect(hp);
+    hp.connect(lp);
+    lp.connect(this._micNode);
     this._micNode.connect(mute);
     mute.connect(this._micCtx.destination);
   }
 
-  _sendPcmBytes(bytes) {
+  _sendPcmBytes(bytes, rms = 0) {
     if (!this._active || !this._setupDone || !this._ws || this._ws.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    // Compuerta anti-eco: silenciar envío del mic mientras habla el tutor (+280 ms de cola)
+    if (this._speaking || this._player.hasPending()) {
+      this._echoHoldUntil = now + 280;
+      return;
+    }
+    if (now < this._echoHoldUntil) return;
+
+    if (now - this._lastMicLevelAt >= 60) {
+      this._lastMicLevelAt = now;
+      const level = Math.min(1, Math.max(0, (rms - 0.012) * 5.2));
+      this._emit('micLevel', { level });
+    }
+
     this._ws.send(
       JSON.stringify({
         realtimeInput: {
@@ -1417,6 +1433,7 @@ class LiveService extends EventTarget {
     this._assessTimer = null;
     this._pendingTurnForAssess = null;
     this._usedHelpInTurn = false;
+    this._echoHoldUntil = 0;
 
     if (this._micNode) {
       if (this._micNode.port) this._micNode.port.onmessage = null;
@@ -1425,6 +1442,12 @@ class LiveService extends EventTarget {
       } catch (_) {}
       this._micNode = null;
     }
+    for (const f of this._micFilters || []) {
+      try {
+        f.disconnect();
+      } catch (_) {}
+    }
+    this._micFilters = [];
     if (this._micSource) {
       try {
         this._micSource.disconnect();
@@ -1449,6 +1472,7 @@ class LiveService extends EventTarget {
       ctx.close().catch(() => {});
     }
     if (emitListeningOff) {
+      this._emit('micLevel', { level: 0 });
       this._emit('thinking', { active: false });
       this._emit('listening', { active: false });
       this._emit('speaking', { active: false });

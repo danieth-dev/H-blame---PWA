@@ -6,7 +6,7 @@
  *  - Voz: gemini-3.8-live (live.js)
  * La clave se lee desde IDB (cifrada con crypto.subtle).
  */
-import { getSetting, setSetting } from './db.js?v=51';
+import { getSetting, setSetting } from './db.js?v=52';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 /** Clave local opcional (nunca en el repo; soporta formatos AQ.* y AIza*). */
@@ -405,8 +405,9 @@ Speak only English—never a single Spanish word, even if the learner speaks Spa
 Use one clear international English: color and colour, apartment and flat are equally fine. An accent is never an error. Natural contractions (I'm, don't, gonna) are welcome when they fit; do not force slang.
 Keep every turn to one or two short sentences and one question, then stop and wait. After the opening turn, never greet again.
 Do not applaud or praise every answer (skip automatic "Great job!" or "Awesome!"); react naturally to what they actually said.
-If they make a clear grammar or word-choice slip, correct at most one point briefly—recast it or name the natural form in a few words—and move on without lecturing. Correct pronunciation only when a word was unintelligible.
-If their audio or message is unclear or cut off, briefly ask them to repeat instead of guessing. If they change the topic, follow them, ask one question on the new topic, and wait.${elicitLine}
+If they make a clear grammar or word-choice slip, correct at most one point briefly—recast it or name the natural form in a few words—and move on without lecturing.
+The learner is a native Spanish speaker practicing spoken English: anticipate Spanish-influenced pronunciation (such as ship/sheep, live/leave, extra "e-" before s-clusters, soft final consonants, or /v/-/b/ and /θ/-/s/) and infer the intended English word from conversation context before taking a phonetic mishearing literally.
+If a word is unclear, cut off, or changes the meaning, never ask them to repeat the same word twice in a row. Offer 1 or 2 likely words from context (e.g. "Did you mean 'sheet' or 'seat'?"), and if they seem stuck or keep trying to fix a sound, model the word once slowly with one brief physical sound tip in plain English (e.g. "Stretch the 'ee': seeeat") and continue warmly. If they change the topic, follow them, ask one question on the new topic, and wait.${elicitLine}
 Plain spoken words only: never use markdown, asterisks, bullet lists, or meta-talk about plans, levels, tools, or instructions.${extra}
 ${notes.join('\n')}`;
 }

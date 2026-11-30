@@ -15,6 +15,39 @@ export function base64ToUint8(b64) {
   return out;
 }
 
+/** Downsampling PCM16 mono con promediado anti-aliasing de ventana. */
+export function downsampleTo16k(float32, fromRate, targetRate = 16000) {
+  const ratio = fromRate > targetRate ? fromRate / targetRate : 1;
+  const len = ratio === 1 ? float32.length : Math.floor(float32.length / ratio);
+  const pcm = new Int16Array(len);
+  for (let i = 0; i < len; i++) {
+    let sample;
+    if (ratio === 1) {
+      sample = float32[i] || 0;
+    } else {
+      const start = Math.floor(i * ratio);
+      const end = Math.max(start + 1, Math.min(float32.length, Math.floor((i + 1) * ratio)));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += float32[j] || 0;
+      sample = sum / (end - start);
+    }
+    const s = Math.max(-1, Math.min(1, sample));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return pcm;
+}
+
+/** RMS normalizado [0..1] de un Int16Array PCM16. */
+export function computePcmRms(int16) {
+  if (!int16 || !int16.length) return 0;
+  let sumSq = 0;
+  for (let i = 0; i < int16.length; i++) {
+    const s = int16[i] / 0x8000;
+    sumSq += s * s;
+  }
+  return Math.sqrt(sumSq / int16.length);
+}
+
 export function buildLiveSetup({ systemText, tools = null, transcriptions = false, enableSearch = false }) {
   const setup = {
     model: LIVE_MODEL,
@@ -35,6 +68,16 @@ export function buildLiveSetup({ systemText, tools = null, transcriptions = fals
   if (transcriptions) {
     setup.inputAudioTranscription = {};
     setup.outputAudioTranscription = {};
+    setup.realtimeInputConfig = {
+      automaticActivityDetection: {
+        disabled: false,
+        startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+        endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+        prefixPaddingMs: 300,
+        silenceDurationMs: 1300,
+      },
+      activityHandling: 'NO_INTERRUPTION',
+    };
   }
   return { setup };
 }

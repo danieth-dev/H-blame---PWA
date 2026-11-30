@@ -24,7 +24,7 @@ Háblame es un compañero de conversación de inglés para el teléfono. El tuto
 | Endpoint | `wss://…/v1beta.GenerativeService.BidiGenerateContent?key=` |
 | Voz | Aoede |
 | Audio salida | PCM16 24 kHz |
-| Audio entrada | PCM16 16 kHz vía `AudioWorkletNode` (`js/pcm-worklet.js`, respaldo `ScriptProcessorNode`) |
+| Audio entrada | PCM16 16 kHz con filtro pasa-altos/bajos + downsampling anti-aliasing (`js/pcm-worklet.js`, respaldo `ScriptProcessorNode`), compuerta anti-eco y VAD paciente (`silenceDurationMs: 1300`) |
 | thinkingConfig | no se envía |
 | UI de texto Live | solo `outputTranscription.text` (nunca `part.text`) |
 | Clave | `settings.apiKey` cifrada en IndexedDB (Ajustes / bienvenida) |
@@ -32,7 +32,7 @@ Háblame es un compañero de conversación de inglés para el teléfono. El tuto
 
 ### Eventos UI (`live`)
 
-`started` · `stopped` · `listening` · `speaking` · `thinking` · `idleTick` · `transcript` · `needSubtitle` · `error` · `tool` · `situation`
+`started` · `stopped` · `listening` · `speaking` · `thinking` · `micLevel` · `idleTick` · `transcript` · `needSubtitle` · `error` · `tool` · `situation`
 
 Banner: Apagado / Escuchando / Respondiendo.
 
@@ -120,7 +120,7 @@ Base de datos: **IndexedDB** `hablame_v1` (un solo módulo `js/db.js`).
 
 1. Menú contextual desactivado salvo `.selectable`; sin drag de vínculos; scroll con `touch-action: pan-y` y `overscroll-behavior: contain`.
 2. Controles custom (pills, steppers); sin `<select>` nativo de Android.
-3. Service Worker **red-primero**; caché `hablame-v51` (`updateViaCache: 'none'`, reload al activar). Imports JS con `?v=51` en cadena (gemini/live/db).
+3. Service Worker **red-primero**; caché `hablame-v52` (`updateViaCache: 'none'`, reload al activar). Imports JS con `?v=52` en cadena (gemini/live/db).
    - Cabecera: solo wordmark «Háblame» (sin icono).
    - Iconos PWA: `icons/icon-*.png` con `purpose: any`; `icons/icon-maskable-*.png` con `purpose: maskable` (pájaro al 52 % en zona segura). Apple: `icon-512` a sangre. Tras cambiar iconos hay que borrar el acceso directo e instalar de nuevo.
    - Marca: `assets/logo.png` (bienvenida); fuentes en `assets/brand/`.

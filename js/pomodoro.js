@@ -2,7 +2,7 @@
  * pomodoro.js — Temporizador Pomodoro discreto (singleton EventTarget)
  * Precisión basada en endAt real; soporta modo "Ocultar tiempo" sin agobio.
  */
-import { getSetting, setSetting } from './db.js?v=51';
+import { getSetting, setSetting } from './db.js?v=52';
 
 const DEFAULT_CONFIG = {
   focusMin: 10,

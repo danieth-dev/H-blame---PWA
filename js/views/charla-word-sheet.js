@@ -1,10 +1,10 @@
 ﻿/**
  * views/charla-word-sheet.js — Subcontrolador de la hoja de palabra en Charla.
  */
-import { apiExplainWord, clearExplainCache } from '../gemini.js?v=51';
-import { live } from '../live.js?v=51';
-import { pronounceWithLive } from '../live-pronounce.js?v=51';
-import { speakWordBrowser } from '../tts.js?v=51';
+import { apiExplainWord, clearExplainCache } from '../gemini.js?v=52';
+import { live } from '../live.js?v=52';
+import { pronounceWithLive } from '../live-pronounce.js?v=52';
+import { speakWordBrowser } from '../tts.js?v=52';
 
 function compactMeaning(text, maxLen = 96) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();

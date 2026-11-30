@@ -379,22 +379,27 @@
   background: var(--gold);
   transition: height 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
 }
-.voice-bars-7 span:nth-child(1) { height: 10px; animation-delay: 0.00s; }
-.voice-bars-7 span:nth-child(2) { height: 22px; animation-delay: 0.12s; }
-.voice-bars-7 span:nth-child(3) { height: 30px; animation-delay: 0.24s; }
-.voice-bars-7 span:nth-child(4) { height: 16px; animation-delay: 0.36s; }
-.voice-bars-7 span:nth-child(5) { height: 26px; animation-delay: 0.18s; }
-.voice-bars-7 span:nth-child(6) { height: 12px; animation-delay: 0.30s; }
-.voice-bars-7 span:nth-child(7) { height: 8px;  animation-delay: 0.08s; }
+.voice-bars-7 span:nth-child(1) { height: 10px; animation-delay: 0.00s; --bar-gain: 0.65; }
+.voice-bars-7 span:nth-child(2) { height: 22px; animation-delay: 0.12s; --bar-gain: 0.90; }
+.voice-bars-7 span:nth-child(3) { height: 30px; animation-delay: 0.24s; --bar-gain: 1.05; }
+.voice-bars-7 span:nth-child(4) { height: 16px; animation-delay: 0.36s; --bar-gain: 0.85; }
+.voice-bars-7 span:nth-child(5) { height: 26px; animation-delay: 0.18s; --bar-gain: 1.00; }
+.voice-bars-7 span:nth-child(6) { height: 12px; animation-delay: 0.30s; --bar-gain: 0.80; }
+.voice-bars-7 span:nth-child(7) { height: 8px;  animation-delay: 0.08s; --bar-gain: 0.60; }
 
 .voice-status[data-state="off"] .voice-bars-7 span,
 .voice-status[data-state="text"] .voice-bars-7 span {
   background: var(--border);
   transform: scaleY(0.55);
 }
-.voice-status[data-state="listening"] .voice-bars-7 span,
 .voice-status[data-state="speaking"] .voice-bars-7 span {
   animation: bar-wave 0.85s ease-in-out infinite alternate;
+}
+.voice-status[data-state="listening"] .voice-bars-7 span {
+  animation: none;
+  transition: transform 0.09s ease-out, opacity 0.15s ease;
+  transform: scaleY(calc(0.32 + var(--mic-level, 0) * var(--bar-gain, 0.85)));
+  opacity: calc(0.62 + var(--mic-level, 0) * 0.38);
 }
 .voice-status[data-state="thinking"] .voice-bars-7 span {
   animation: bar-think 1.1s ease-in-out infinite alternate;

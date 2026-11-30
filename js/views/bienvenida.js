@@ -2,8 +2,8 @@
  * views/bienvenida.js — Pantalla de bienvenida / onboarding (Rediseño UX IA)
  * Tres pasos claros, clave de API cifrada, interruptor de permiso y botón Empezar a hablar.
  */
-import { setSetting, getSetting } from '../db.js?v=51';
-import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=51';
+import { setSetting, getSetting } from '../db.js?v=52';
+import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=52';
 
 export async function mountBienvenida(container, { navigate }) {
   container.innerHTML = `
