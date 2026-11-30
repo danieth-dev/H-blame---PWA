@@ -15,7 +15,7 @@ export function base64ToUint8(b64) {
   return out;
 }
 
-export function buildLiveSetup({ systemText, tools = null, transcriptions = false }) {
+export function buildLiveSetup({ systemText, tools = null, transcriptions = false, enableSearch = false }) {
   const setup = {
     model: LIVE_MODEL,
     generationConfig: {
@@ -28,7 +28,10 @@ export function buildLiveSetup({ systemText, tools = null, transcriptions = fals
     },
     systemInstruction: { parts: [{ text: systemText }] },
   };
-  if (tools) setup.tools = [{ functionDeclarations: tools }];
+  const toolItems = [];
+  if (enableSearch) toolItems.push({ googleSearch: {} });
+  if (tools) toolItems.push({ functionDeclarations: tools });
+  if (toolItems.length) setup.tools = toolItems;
   if (transcriptions) {
     setup.inputAudioTranscription = {};
     setup.outputAudioTranscription = {};

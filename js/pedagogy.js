@@ -16,7 +16,7 @@
  *     Solo la producción independiente expande S de forma exponencial; el uso asistido
  *     refuerza la huella inicial y un lapso recalibra D (dificultad) y acorta S.
  */
-import { normalizeSpaces, matchWholeTerm } from './learning.js?v=46';
+import { normalizeSpaces, matchWholeTerm } from './learning.js?v=51';
 
 export function getTodayDateStr(now = new Date()) {
   const y = now.getFullYear();
@@ -48,12 +48,48 @@ export function getDaysDifference(d1Str, d2Str) {
 }
 
 export const LEVEL_DESCRIPTIONS = {
-  0: { title: 'Fragmentos y presentaciones',     focus: 'Saludos, presentaciones y fragmentos cortos útiles.' },
-  1: { title: 'Preguntas y acuerdos cotidianos', focus: 'Preguntas cotidianas, concordancia y presente.' },
-  2: { title: 'Relatos conectados y pasado',     focus: 'Relatos sencillos conectados, hechos pasados.' },
-  3: { title: 'Razones y opiniones',             focus: 'Razones, opiniones y estructuras que enlazan argumentos.' },
-  4: { title: 'Matiz y registro',                focus: 'Matiz, registro, hipótesis y variación regional.' },
-  5: { title: 'Conversación flexible',           focus: 'Conversación flexible, precisa e idiomática.' },
+  0: {
+    cefr: 'A1',
+    cefrName: 'Acceso',
+    title: 'Fragmentos y presentaciones',
+    focus: 'Saludos, presentaciones y fragmentos cortos útiles.',
+    guide: 'Use 4-8 word present-tense sentences and concrete everyday words. Ask easy choice or yes/no questions. Accept 1-2 word or Spanish replies.',
+  },
+  1: {
+    cefr: 'A2',
+    cefrName: 'Plataforma',
+    title: 'Preguntas y acuerdos cotidianos',
+    focus: 'Preguntas cotidianas, concordancia y presente.',
+    guide: 'Use short present-tense sentences and simple wh- questions about daily routines, likes, and agreements.',
+  },
+  2: {
+    cefr: 'B1',
+    cefrName: 'Umbral',
+    title: 'Relatos conectados y pasado',
+    focus: 'Relatos sencillos conectados, hechos pasados.',
+    guide: 'Use clear connected sentences and invite short stories about past events and near plans (past simple, going to).',
+  },
+  3: {
+    cefr: 'B2',
+    cefrName: 'Avanzado',
+    title: 'Razones y opiniones',
+    focus: 'Razones, opiniones y estructuras que enlazan argumentos.',
+    guide: 'Invite reasons, opinions, comparisons, present perfect, and linking words (because, although, so, however).',
+  },
+  4: {
+    cefr: 'C1',
+    cefrName: 'Dominio',
+    title: 'Matiz y registro',
+    focus: 'Matiz, registro, hipótesis y variación regional.',
+    guide: 'Use natural idioms, conditionals, subtle register shifts, and nuanced follow-up questions.',
+  },
+  5: {
+    cefr: 'C2',
+    cefrName: 'Maestría',
+    title: 'Conversación flexible',
+    focus: 'Conversación flexible, precisa e idiomática.',
+    guide: 'Converse with full idiomatic flexibility, nuance, humor, and tact at a natural pace.',
+  },
 };
 
 const DEFAULT_STABILITY_BY_STAGE = [0.6, 1.8, 6.0, 18.0];
@@ -107,7 +143,9 @@ export function deriveStageFromMemory({
  */
 export function formatMemoryScheduleHint(piece, today = getTodayDateStr()) {
   if ((piece?.stage ?? 0) === 0) {
-    return 'Recién vista · úsala sin ayuda para fijarla';
+    return piece?.userPracticed
+      ? 'Practicada con apoyo · dila por voz sin ES para fijarla'
+      : 'Recién vista · dila por voz sin ES para fijarla';
   }
   const elapsed = getElapsedDaysForPiece(piece, today);
   const s = Number(piece?.stability) || DEFAULT_STABILITY_BY_STAGE[piece?.stage || 0] || 1;
@@ -220,9 +258,11 @@ export function getDefaultProfile(languageId = 'en') {
     consecutiveBlockages: 0,
     pacing: 'suave',
     rememberedFacts: [],
-    nextTeachingGoal: 'Próximo reto: contar qué hiciste ayer',
+    nextTeachingGoal: '',
     capabilities: [],
     evidenceLog: [],
+    totalEvaluatedTurns: 0,
+    activeDays: [],
   };
 }
 
@@ -381,6 +421,8 @@ export function applyVocabularyUsage(
       dueDate: addDaysToDate(intervalDays, parseLocalDate(today) || new Date()),
       hadLapse: existing.hadLapse || isLapse,
       pendingLapseRecovery,
+      isStarterSeed: false,
+      userPracticed: true,
     };
     return updatedList;
   }
@@ -415,6 +457,8 @@ export function applyVocabularyUsage(
     dueDate: addDaysToDate(Math.max(1, Math.round(initialS)), parseLocalDate(today) || new Date()),
     hadLapse: isLapse,
     pendingLapseRecovery: isLapse,
+    isStarterSeed: false,
+    userPracticed: true,
   };
   updatedList.unshift(created);
   return updatedList;
@@ -448,8 +492,8 @@ export function getOverdueVocabulary(vocabList, limit = 5, today = getTodayDateS
   return scored.slice(0, limit).map((item) => item.piece);
 }
 
-/** Selecciona lemas prioritarios para repaso en charla con respaldo seguro. */
-export function pickReviewLemmas(items = [], limit = 3, fallback = ['fun', 'although', 'dream']) {
+/** Selecciona lemas prioritarios para repaso en charla (solo palabras reales). */
+export function pickReviewLemmas(items = [], limit = 3, fallback = []) {
   const due = getOverdueVocabulary(items, limit);
   if (due.length) return due.map((w) => w.lemma);
   if (Array.isArray(items) && items.length) return items.slice(0, limit).map((w) => w.lemma);
@@ -522,6 +566,16 @@ export function applyProfileTurn(profile, turn, today = getTodayDateStr()) {
     }
   }
 
+  const prevTotal = Math.max(
+    Number(profile.totalEvaluatedTurns) || 0,
+    (profile.evidenceLog || []).filter((e) => e.type !== 'incierto').length
+  );
+  const totalEvaluatedTurns = turn.evidenceType !== 'incierto' ? prevTotal + 1 : prevTotal;
+  const prevActiveDays = Array.isArray(profile.activeDays) ? profile.activeDays : [];
+  const activeDays = prevActiveDays.includes(today)
+    ? prevActiveDays
+    : [...prevActiveDays, today].slice(-365);
+
   return {
     ...profile,
     currentLevel,
@@ -531,6 +585,8 @@ export function applyProfileTurn(profile, turn, today = getTodayDateStr()) {
     rememberedFacts: cappedFacts,
     nextTeachingGoal: turn.nextTeachingGoal || profile.nextTeachingGoal,
     capabilities,
+    totalEvaluatedTurns,
+    activeDays,
     evidenceLog: [
       {
         id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -543,5 +599,254 @@ export function applyProfileTurn(profile, turn, today = getTodayDateStr()) {
       },
       ...(profile.evidenceLog || []).slice(0, 49),
     ],
+  };
+}
+
+function interpolateMilestones(val, milestones) {
+  if (val <= milestones[0]) return 0;
+  if (val >= milestones[5]) return 5;
+  for (let i = 0; i < 5; i++) {
+    if (val >= milestones[i] && val <= milestones[i + 1]) {
+      return i + (val - milestones[i]) / (milestones[i + 1] - milestones[i]);
+    }
+  }
+  return 0;
+}
+
+/**
+ * Calcula la estimación científica de nivel MCER (A1–C2) a partir de:
+ *  - Desempeño observado en turnos evaluados (45%)
+ *  - Vocabulario productivo ponderado por etapa y recuperabilidad FSRS R(t,S) (25%)
+ *  - Autonomía y precisión comunicativa (15%)
+ *  - Constancia espaciada en días y transferencia entre contextos (15%)
+ * Ignora palabras semilla no practicadas y aplica guardias anti-inflado / anti-farming.
+ */
+export function computeProficiencyAssessment(profile, vocabList = [], today = getTodayDateStr()) {
+  const isRealVocab = (p) =>
+    !(p?.isStarterSeed === true || (String(p?.id || '').startsWith('seed_') && !p?.userPracticed));
+  const realVocab = (Array.isArray(vocabList) ? vocabList : []).filter(isRealVocab);
+
+  const rawLog = Array.isArray(profile?.evidenceLog) ? profile.evidenceLog : [];
+  const evalTurns = rawLog.filter((e) => e && e.type !== 'incierto');
+  const totalEvaluatedTurns = Math.max(Number(profile?.totalEvaluatedTurns) || 0, evalTurns.length);
+  const hasData = totalEvaluatedTurns > 0 || realVocab.length > 0;
+
+  // Días distintos activos
+  const activeDaysSet = new Set();
+  for (const d of profile?.activeDays || []) {
+    if (d) activeDaysSet.add(String(d));
+  }
+  for (const e of evalTurns) {
+    if (Number.isFinite(e.timestamp)) {
+      activeDaysSet.add(getTodayDateStr(new Date(e.timestamp)));
+    }
+  }
+  for (const p of realVocab) {
+    if (p.everIndependent || (p.retrievalsCount || 0) > 0 || (p.stage || 0) >= 1) {
+      for (const d of p.distinctDays || []) {
+        if (d) activeDaysSet.add(String(d));
+      }
+    }
+  }
+  for (const c of profile?.capabilities || []) {
+    for (const d of c?.distinctDays || []) {
+      if (d) activeDaysSet.add(String(d));
+    }
+  }
+  const activeDaysCount = activeDaysSet.size;
+
+  // Contextos distintos
+  const contextsSet = new Set();
+  for (const p of realVocab) {
+    for (const ctx of p.contexts || []) {
+      const clean = String(ctx || '').trim().toLowerCase();
+      if (clean) contextsSet.add(clean);
+    }
+  }
+  for (const c of profile?.capabilities || []) {
+    for (const ctx of c?.contexts || []) {
+      const clean = String(ctx || '').trim().toLowerCase();
+      if (clean) contextsSet.add(clean);
+    }
+  }
+  if (contextsSet.size > 1 && contextsSet.has('general')) {
+    contextsSet.delete('general');
+  }
+  const contextsCount = contextsSet.size === 0 && hasData ? 1 : contextsSet.size;
+
+  // Pilar 1: Desempeño (0..5, peso 45%)
+  let sumW = 0;
+  let sumWL = 0;
+  for (let i = 0; i < evalTurns.length; i++) {
+    const e = evalTurns[i];
+    const recency = Math.pow(0.94, i);
+    const lvl = Math.max(0, Math.min(5, Number(e.level) || 0));
+    let w = 0;
+    let effLvl = lvl;
+    if (e.type === 'produccion_independiente') {
+      w = 1.0 * recency;
+    } else if (e.type === 'produccion_asistida') {
+      w = 0.65 * recency;
+    } else {
+      w = 0.75 * recency;
+      effLvl = Math.max(0, lvl - 0.8);
+    }
+    sumW += w;
+    sumWL += w * effLvl;
+  }
+  const rawWeightedLevel = sumW > 0 ? sumWL / sumW : 0;
+  const sampleConf = totalEvaluatedTurns > 0 ? 1 - Math.exp(-totalEvaluatedTurns / 6) : 0;
+  const performanceScore = Math.max(0, Math.min(5, rawWeightedLevel * sampleConf));
+
+  // Pilar 2: Vocabulario productivo FSRS (0..5, peso 25%)
+  let effectiveWords = 0;
+  let sumR = 0;
+  let stableWords = 0;
+  for (const p of realVocab) {
+    const elapsed = getElapsedDaysForPiece(p, today);
+    const s = Number(p.stability) || DEFAULT_STABILITY_BY_STAGE[p.stage || 0] || 1.0;
+    const r = computeRetrievability(elapsed, s);
+    const stage = Number.isInteger(p.stage) ? p.stage : 0;
+    const stageWeight =
+      stage >= 3 ? 1.0 : stage === 2 ? 0.65 : stage === 1 && p.everIndependent ? 0.30 : 0.10;
+    effectiveWords += stageWeight * r;
+    sumR += r;
+    if (stage >= 3) stableWords += 1;
+  }
+  const avgRetentionPct = realVocab.length ? Math.round((sumR / realVocab.length) * 100) : 0;
+  const vocabScore = interpolateMilestones(effectiveWords, [0, 12, 35, 85, 175, 320]);
+
+  // Pilar 3: Autonomía y precisión (0..5, peso 15%)
+  let autonomySum = 0;
+  let independentCount = 0;
+  for (const e of evalTurns) {
+    if (e.type === 'produccion_independiente') {
+      autonomySum += 1.0;
+      independentCount += 1;
+    } else if (e.type === 'produccion_asistida') {
+      autonomySum += 0.55;
+    }
+  }
+  const autonomyRatio = evalTurns.length ? autonomySum / evalTurns.length : 0;
+  const successPct = evalTurns.length ? Math.round((independentCount / evalTurns.length) * 100) : 0;
+  const autonomyCeiling = Math.min(5, rawWeightedLevel + 0.75);
+  const autonomyScore = Math.min(5, autonomyRatio * autonomyCeiling * sampleConf);
+
+  // Pilar 4: Constancia espaciada y transferencia contextual (0..5, peso 15%)
+  const daysScore = interpolateMilestones(activeDaysCount, [0, 2, 5, 12, 25, 45]);
+  const contextsScore = interpolateMilestones(contextsCount, [0, 2, 3, 5, 6, 7]);
+  const firmCapsCount = (profile?.capabilities || []).filter((c) => c?.isFirm).length;
+  const rawConsistency = Math.min(
+    5,
+    0.55 * daysScore + 0.45 * contextsScore + Math.min(1.0, firmCapsCount * 0.25)
+  );
+  const consistencyCeiling = Math.min(5, Math.max(rawWeightedLevel, vocabScore) + 1.0);
+  const consistencyScore = hasData ? Math.min(rawConsistency, consistencyCeiling) : 0;
+
+  // Puntuación compuesta + guardia anti-inflado
+  const rawComposite =
+    0.45 * performanceScore +
+    0.25 * vocabScore +
+    0.15 * autonomyScore +
+    0.15 * consistencyScore;
+
+  let compositeScore = 0;
+  if (!hasData) {
+    compositeScore = 0;
+  } else if (totalEvaluatedTurns === 0) {
+    compositeScore = Math.min(rawComposite, 0.75);
+  } else {
+    compositeScore = Math.min(5, rawComposite, rawWeightedLevel + 0.85);
+  }
+
+  const bandIndex = Math.min(5, Math.floor(compositeScore));
+  const bandInfo = LEVEL_DESCRIPTIONS[bandIndex];
+  const nextBandInfo = bandIndex < 5 ? LEVEL_DESCRIPTIONS[bandIndex + 1] : null;
+  const bandProgressPct = !hasData
+    ? 0
+    : bandIndex === 5
+      ? 100
+      : Math.round((compositeScore - bandIndex) * 100);
+  const overallPct = !hasData ? 0 : Math.round((compositeScore / 5) * 100);
+
+  let confidence;
+  if (totalEvaluatedTurns === 0) {
+    confidence = { level: 'none', label: 'Sin evaluar' };
+  } else if (totalEvaluatedTurns < 6) {
+    confidence = { level: 'low', label: 'Muestra inicial' };
+  } else if (totalEvaluatedTurns < 18 || activeDaysCount < 3) {
+    confidence = { level: 'medium', label: 'En curso' };
+  } else {
+    confidence = { level: 'high', label: 'Medición fiable' };
+  }
+
+  let nextAction;
+  if (!hasData) {
+    nextAction = 'Habla o escribe algunos turnos en Charla para calcular tu nivel real.';
+  } else if (totalEvaluatedTurns < 6) {
+    const rem = 6 - totalEvaluatedTurns;
+    nextAction = `Completa ${rem} ${rem === 1 ? 'turno' : 'turnos'} más en Charla para afinar tu estimación.`;
+  } else {
+    const ranked = [
+      { key: 'performance', score: performanceScore },
+      { key: 'vocab', score: vocabScore },
+      { key: 'autonomy', score: autonomyScore },
+      { key: 'consistency', score: consistencyScore },
+    ].sort((a, b) => a.score - b.score);
+    const weakest = ranked[0].key;
+    if (weakest === 'vocab') {
+      nextAction = 'Usa tus palabras en días distintos para subir tu léxico activo FSRS.';
+    } else if (weakest === 'consistency') {
+      nextAction = 'Practica en otro tema o en un día nuevo para consolidar la transferencia.';
+    } else if (weakest === 'autonomy') {
+      nextAction = 'Responde con frases completas en inglés para subir tu autonomía.';
+    } else {
+      nextAction = nextBandInfo
+        ? `Enfócate en ${nextBandInfo.focus.toLowerCase()}`
+        : 'Sigue conversando con naturalidad y matiz para mantener tu maestría.';
+    }
+  }
+
+  return {
+    hasData,
+    compositeScore: Number(compositeScore.toFixed(2)),
+    bandIndex,
+    cefr: bandInfo.cefr,
+    cefrName: bandInfo.cefrName,
+    bandTitle: bandInfo.title,
+    nextCefr: nextBandInfo?.cefr || null,
+    bandProgressPct,
+    overallPct,
+    confidence,
+    nextAction,
+    metrics: {
+      evaluatedTurns: totalEvaluatedTurns,
+      successPct,
+      realVocabCount: realVocab.length,
+      effectiveWords: Number(effectiveWords.toFixed(1)),
+      stableWords,
+      avgRetentionPct,
+      activeDays: activeDaysCount,
+      contexts: contextsCount,
+      firmCapabilities: firmCapsCount,
+    },
+    pillars: {
+      performance: {
+        score: Number(performanceScore.toFixed(2)),
+        pct: Math.round((performanceScore / 5) * 100),
+      },
+      vocab: {
+        score: Number(vocabScore.toFixed(2)),
+        pct: Math.round((vocabScore / 5) * 100),
+      },
+      autonomy: {
+        score: Number(autonomyScore.toFixed(2)),
+        pct: Math.round((autonomyScore / 5) * 100),
+      },
+      consistency: {
+        score: Number(consistencyScore.toFixed(2)),
+        pct: Math.round((consistencyScore / 5) * 100),
+      },
+    },
   };
 }

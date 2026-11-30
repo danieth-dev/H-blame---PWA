@@ -2,68 +2,21 @@
  * views/palabras.js — Libreta de palabras + bloque "Tu inglés hoy" (Rediseño UX IA)
  * Tarjetas interactivas con pronunciación (Aoede + fallback TTS) y "Practicar en charla".
  */
-import { getAllVocabulary, getProfile, putVocabBatch, getSetting, setSetting } from '../db.js?v=46';
+import { getAllVocabulary, getProfile, putVocabBatch, getSetting } from '../db.js?v=51';
 import {
   applyVocabularyDecay,
+  computeProficiencyAssessment,
   getDefaultProfile,
   formatMemoryScheduleHint,
   getMemorySummary,
-  getTodayDateStr,
-  addDaysToDate,
   pickReviewLemmas,
-} from '../pedagogy.js?v=46';
-import { pronounceWithLive } from '../live-pronounce.js?v=46';
-import { speakWordBrowser } from '../tts.js?v=46';
-import { getLocalPhonetics, apiExplainWord } from '../gemini.js?v=46';
-import { icon } from '../icons.js?v=46';
+} from '../pedagogy.js?v=51';
+import { pronounceWithLive } from '../live-pronounce.js?v=51';
+import { speakWordBrowser } from '../tts.js?v=51';
+import { getLocalPhonetics, apiExplainWord } from '../gemini.js?v=51';
+import { icon } from '../icons.js?v=51';
 
 const STAGE_LABEL = ['Nueva', 'Frágil', 'Creciendo', 'Estable'];
-
-function buildStarterVocabulary() {
-  const now = Date.now();
-  const today = getTodayDateStr(new Date(now));
-  const yesterday = getTodayDateStr(new Date(now - 86_400_000));
-  const threeDaysAgo = getTodayDateStr(new Date(now - 3 * 86_400_000));
-  const makeSeed = (lemma, opts) => ({
-    id: `seed_${lemma}`,
-    languageId: 'en',
-    lemma,
-    heardForm: lemma,
-    retrievability: 1,
-    lapsesCount: 0,
-    dueDate: today,
-    hadLapse: false,
-    pendingLapseRecovery: false,
-    ...opts,
-  });
-  return [
-    makeSeed('fun', {
-      phonetic: '/fʌn/', spanishPronunciation: 'fan', meaning: 'divertido / diversión',
-      quote: 'That sounds like fun.', stage: 2, stability: 4.5, difficulty: 4.2,
-      everIndependent: true, retrievalsCount: 2, firstUsedDate: threeDaysAgo, lastUsedDate: yesterday,
-      lastUsedAt: now - 86_400_000, distinctDays: [threeDaysAgo, yesterday], contexts: ['El fin de semana'],
-    }),
-    makeSeed('although', {
-      phonetic: '/ɔːlˈðoʊ/', spanishPronunciation: 'ol-DÓU', meaning: 'aunque',
-      quote: 'I went out although it was raining.', stage: 1, stability: 1.8, difficulty: 5.6,
-      everIndependent: true, retrievalsCount: 1, firstUsedDate: yesterday, lastUsedDate: yesterday,
-      lastUsedAt: now - 86_400_000, distinctDays: [yesterday], contexts: ['Libre'],
-    }),
-    makeSeed('dream', {
-      phonetic: '/driːm/', spanishPronunciation: 'drim', meaning: 'sueño / soñar',
-      quote: 'My dream is to visit Japan.', stage: 0, stability: 0.8, difficulty: 5.2,
-      everIndependent: false, retrievalsCount: 0, firstUsedDate: today, lastUsedDate: today,
-      lastUsedAt: now - 3_600_000, distinctDays: [today], contexts: ['Un viaje'],
-    }),
-    makeSeed('journey', {
-      phonetic: '/ˈdʒɜːrni/', spanishPronunciation: 'YÉR-ni', meaning: 'viaje / trayecto',
-      quote: 'The train journey takes two hours.', stage: 3, stability: 14.0, difficulty: 3.8,
-      everIndependent: true, retrievalsCount: 4, firstUsedDate: threeDaysAgo, lastUsedDate: today,
-      lastUsedAt: now - 7_200_000, distinctDays: [threeDaysAgo, yesterday, today],
-      contexts: ['Un viaje', 'El fin de semana'], dueDate: addDaysToDate(14, new Date(now)),
-    }),
-  ];
-}
 
 export async function mountPalabras(container, { navigate }) {
   container.innerHTML = `
@@ -76,17 +29,52 @@ export async function mountPalabras(container, { navigate }) {
       <div class="english-today-card" id="english-today-card">
         <div class="english-today-card__head">
           <div class="english-today-card__kicker">TU INGLÉS HOY</div>
-          <div id="today-srs-stats" class="english-today-card__stats"></div>
+          <span id="level-confidence" class="level-confidence" data-conf="none">Sin evaluar</span>
         </div>
-        <div class="english-today-card__goal" id="today-goal">
-          Próximo reto: contar qué hiciste ayer
+
+        <div class="level-meter" id="level-meter">
+          <div class="level-meter__row">
+            <div class="level-meter__title-wrap">
+              <span id="level-cefr-badge" class="level-meter__badge" data-empty="1">—</span>
+              <span id="level-cefr-name" class="level-meter__name">Sin evaluar aún</span>
+            </div>
+            <span id="level-cefr-sub" class="level-meter__sub">0%</span>
+          </div>
+          <div
+            id="level-progressbar"
+            class="level-meter__track"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+            aria-label="Nivel estimado de inglés MCER"
+          >
+            <div id="level-meter-fill" class="level-meter__fill" style="width:0%"></div>
+          </div>
+          <div id="level-ticks" class="level-meter__ticks" aria-hidden="true">
+            <span>A1</span>
+            <span>A2</span>
+            <span>B1</span>
+            <span>B2</span>
+            <span>C1</span>
+            <span>C2</span>
+          </div>
+          <div id="level-next-action" class="level-meter__hint">
+            Habla o escribe algunos turnos en Charla para calcular tu nivel real.
+          </div>
         </div>
-        <div class="english-today-card__caps" id="today-caps">
-          <span class="cap-chip">Presentarte</span>
-          <span class="cap-chip">Preguntas cotidianas</span>
-        </div>
+
+        <details class="level-evidence" id="level-evidence">
+          <summary class="level-evidence__summary">
+            <span>Ver datos reales · <span id="today-srs-stats">Sin palabras aún</span></span>
+          </summary>
+          <div id="level-evidence-body" class="level-evidence__body"></div>
+        </details>
+
+        <div class="english-today-card__goal" id="today-goal" hidden></div>
+        <div class="english-today-card__caps" id="today-caps" hidden></div>
         <button type="button" id="btn-review-in-chat" class="english-today-card__btn">
-          Repasar 3 palabras en charla
+          Empezar a conversar
         </button>
       </div>
 
@@ -105,10 +93,7 @@ export async function mountPalabras(container, { navigate }) {
       <div id="words-list" class="word-list" hidden></div>
       <div id="words-empty" class="empty-state" hidden>
         <div class="empty-state__icon">${icon.book({ size: 36 })}</div>
-        <p id="empty-msg">Aún no hay palabras guardadas.<br>Empieza a hablar y aparecerán aquí.</p>
-        <button type="button" id="btn-seed-starter" class="btn btn-outline-gold btn--wrap">
-          Cargar palabras iniciales (fun · although · dream · journey)
-        </button>
+        <p id="empty-msg">Aún no hay palabras guardadas.<br>Empieza a hablar en Charla y aparecerán aquí.</p>
       </div>
     </div>
   `;
@@ -122,10 +107,18 @@ export async function mountPalabras(container, { navigate }) {
   const capsEl       = container.querySelector('#today-caps');
   const btnReviewAll = container.querySelector('#btn-review-in-chat');
   const statsEl      = container.querySelector('#today-srs-stats');
-  const seedBtn      = container.querySelector('#btn-seed-starter');
+  const levelConfEl  = container.querySelector('#level-confidence');
+  const levelBadgeEl = container.querySelector('#level-cefr-badge');
+  const levelNameEl  = container.querySelector('#level-cefr-name');
+  const levelSubEl   = container.querySelector('#level-cefr-sub');
+  const levelBarEl   = container.querySelector('#level-progressbar');
+  const levelFillEl  = container.querySelector('#level-meter-fill');
+  const levelTicksEl = container.querySelector('#level-ticks');
+  const levelHintEl  = container.querySelector('#level-next-action');
+  const levelBodyEl  = container.querySelector('#level-evidence-body');
 
   let allItems = [];
-  let reviewTargets = ['fun', 'although', 'dream'];
+  let reviewTargets = [];
   let currentFilter = 'all';
 
   function startPracticeInChat(words) {
@@ -139,7 +132,14 @@ export async function mountPalabras(container, { navigate }) {
   }
 
   btnReviewAll.addEventListener('click', () => {
-    startPracticeInChat(reviewTargets);
+    if (reviewTargets.length) {
+      startPracticeInChat(reviewTargets);
+    } else {
+      try {
+        sessionStorage.removeItem('hablame_practice_words');
+      } catch (_) {}
+      navigate('/charla');
+    }
   });
 
   async function handleSpeakWord(lemma, btn) {
@@ -172,9 +172,8 @@ export async function mountPalabras(container, { navigate }) {
     if (!filtered.length) {
       list.hidden = true;
       empty.hidden = false;
-      if (seedBtn) seedBtn.hidden = allItems.length > 0;
       emptyMsg.innerHTML = allItems.length === 0
-        ? 'Aún no hay palabras guardadas.<br>Empieza a hablar o carga las palabras iniciales para probar.'
+        ? 'Aún no hay palabras guardadas.<br>Empieza a hablar en Charla y aparecerán aquí.'
         : 'No hay palabras en esta categoría.';
       return;
     }
@@ -234,24 +233,110 @@ export async function mountPalabras(container, { navigate }) {
     const rawGoal = (profile.nextTeachingGoal || '').trim();
     if (rawGoal && !/iniciar conversaci/i.test(rawGoal)) {
       goalEl.textContent = rawGoal.startsWith('Próximo reto') ? rawGoal : `Próximo reto: ${rawGoal}`;
+      goalEl.hidden = false;
     } else {
-      goalEl.textContent = 'Próximo reto: contar qué hiciste ayer';
+      goalEl.textContent = '';
+      goalEl.hidden = true;
     }
 
     const caps = Array.isArray(profile.capabilities) && profile.capabilities.length
       ? profile.capabilities.slice(0, 3).map((c) => c.description || `Nivel ${c.level}`)
-      : ['Presentarte', 'Preguntas cotidianas'];
-    capsEl.innerHTML = caps.map((c) => `<span class="cap-chip">${escHtml(c)}</span>`).join('');
+      : [];
+    if (caps.length) {
+      capsEl.innerHTML = caps.map((c) => `<span class="cap-chip">${escHtml(c)}</span>`).join('');
+      capsEl.hidden = false;
+    } else {
+      capsEl.innerHTML = '';
+      capsEl.hidden = true;
+    }
 
     reviewTargets = pickReviewLemmas(allItems, 3);
     const n = reviewTargets.length;
-    btnReviewAll.textContent = `Repasar ${n} ${n === 1 ? 'palabra' : 'palabras'} en charla`;
+    btnReviewAll.textContent = n > 0
+      ? `Repasar ${n} ${n === 1 ? 'palabra' : 'palabras'} en charla`
+      : 'Empezar a conversar';
 
     const summary = getMemorySummary(allItems);
     if (statsEl) {
       statsEl.textContent = summary.total > 0
         ? `Retención ${summary.avgRetrievabilityPct}% · ${summary.dueCount} para hoy`
-        : '';
+        : 'Sin palabras aún';
+    }
+
+    const prof = computeProficiencyAssessment(profile, allItems);
+    if (levelConfEl) {
+      levelConfEl.textContent = prof.confidence.label;
+      levelConfEl.dataset.conf = prof.confidence.level;
+    }
+    if (levelBadgeEl) {
+      levelBadgeEl.textContent = prof.hasData ? prof.cefr : '—';
+      if (prof.hasData) delete levelBadgeEl.dataset.empty;
+      else levelBadgeEl.dataset.empty = '1';
+    }
+    if (levelNameEl) {
+      levelNameEl.textContent = prof.hasData ? prof.cefrName : 'Sin evaluar aún';
+    }
+    if (levelSubEl) {
+      levelSubEl.textContent = !prof.hasData
+        ? '0%'
+        : prof.nextCefr
+          ? `${prof.bandProgressPct}% hacia ${prof.nextCefr}`
+          : 'Nivel máximo';
+    }
+    if (levelBarEl && levelFillEl) {
+      levelBarEl.setAttribute('aria-valuenow', String(prof.overallPct));
+      levelFillEl.style.width = `${prof.overallPct}%`;
+    }
+    if (levelTicksEl) {
+      const tickSpans = levelTicksEl.querySelectorAll('span');
+      tickSpans.forEach((sp, idx) => {
+        sp.classList.toggle('is-reached', prof.hasData && idx <= prof.bandIndex);
+        sp.classList.toggle('is-current', prof.hasData && idx === prof.bandIndex);
+      });
+    }
+    if (levelHintEl) {
+      levelHintEl.textContent = prof.nextAction;
+    }
+    if (levelBodyEl) {
+      const m = prof.metrics;
+      const p = prof.pillars;
+      const rows = [
+        {
+          label: 'Desempeño (45%)',
+          val: `${m.evaluatedTurns} ${m.evaluatedTurns === 1 ? 'turno' : 'turnos'} · ${m.successPct}% éxito`,
+          pct: p.performance.pct,
+        },
+        {
+          label: 'Vocabulario FSRS (25%)',
+          val: `${m.effectiveWords} efectivas · ${m.avgRetentionPct}% ret.`,
+          pct: p.vocab.pct,
+        },
+        {
+          label: 'Autonomía (15%)',
+          val: `${m.successPct}% propia · ${m.stableWords} estables`,
+          pct: p.autonomy.pct,
+        },
+        {
+          label: 'Constancia y temas (15%)',
+          val: `${m.activeDays} ${m.activeDays === 1 ? 'día' : 'días'} · ${m.contexts} ${m.contexts === 1 ? 'tema' : 'temas'}`,
+          pct: p.consistency.pct,
+        },
+      ];
+      levelBodyEl.innerHTML = rows
+        .map(
+          (r) => `
+          <div class="level-pillar">
+            <div class="level-pillar__head">
+              <span class="level-pillar__label">${escHtml(r.label)}</span>
+              <span class="level-pillar__val">${escHtml(r.val)}</span>
+            </div>
+            <div class="level-pillar__track">
+              <div class="level-pillar__fill" style="width:${r.pct}%"></div>
+            </div>
+          </div>`
+        )
+        .join('') +
+        `<div class="level-evidence__note">Calculado con turnos evaluados, memoria FSRS y diversidad de temas y días — sin XP artificiales.</div>`;
     }
 
     renderList();
@@ -267,32 +352,18 @@ export async function mountPalabras(container, { navigate }) {
   });
 
   let activeProfile = getDefaultProfile('en');
-  seedBtn?.addEventListener('click', async () => {
-    const starter = applyVocabularyDecay(buildStarterVocabulary()).items;
-    await putVocabBatch(starter);
-    await setSetting('starter_vocab_seeded_v37', true);
-    hydrateAndRender(starter, activeProfile);
-  });
 
   try {
-    let [rawVocab, rawProfile, seededFlag] = await Promise.all([
+    const [rawVocab, rawProfile] = await Promise.all([
       getAllVocabulary('en'),
       getProfile('en'),
-      getSetting('starter_vocab_seeded_v37'),
     ]);
     activeProfile = rawProfile || getDefaultProfile('en');
 
-    let items;
-    if ((!rawVocab || rawVocab.length === 0) && !seededFlag) {
-      items = applyVocabularyDecay(buildStarterVocabulary()).items;
+    const decayed = applyVocabularyDecay(rawVocab || []);
+    const items = decayed.items;
+    if (decayed.changed) {
       await putVocabBatch(items);
-      await setSetting('starter_vocab_seeded_v37', true);
-    } else {
-      const decayed = applyVocabularyDecay(rawVocab || []);
-      items = decayed.items;
-      if (decayed.changed) {
-        await putVocabBatch(items);
-      }
     }
 
     loading.hidden = true;
@@ -325,7 +396,6 @@ export async function mountPalabras(container, { navigate }) {
   } catch (e) {
     loading.hidden = true;
     empty.hidden = false;
-    if (seedBtn) seedBtn.hidden = true;
     emptyMsg.textContent = 'No se pudo cargar tu libreta de palabras.';
     console.error('Error cargando palabras:', e);
   }

@@ -85,10 +85,10 @@ export function advanceIdle(clock, elapsedMs, active) {
 
 export function pacingInstruction(delivery) {
   if (delivery === 'suave') {
-    return 'For the next replies only: one short sentence, familiar words, an unhurried pace, and room to answer. Stay in English. Do not read this note aloud.';
+    return 'Pace: gentle — one short sentence plus one simple question, familiar words, unhurried.';
   }
   if (delivery === 'natural') {
-    return 'For the next replies only: one or two short sentences, a clear pace, and one question that lets them add something. Stay in English. Do not read this note aloud.';
+    return 'Pace: steady — one or two short sentences plus one open question that lets them add a detail.';
   }
-  return 'For the next replies only: connected sentences at a conversational pace, and room for a reason or a short story. Keep the turn short. Stay in English. Do not read this note aloud.';
+  return 'Pace: lively — two connected conversational sentences plus a question inviting a reason or short story.';
 }

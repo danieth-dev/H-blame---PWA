@@ -12,7 +12,7 @@ PWA estática y local-first de conversación en inglés. **No** hay `package.jso
 
 ## Ritual de cache-busting (crítico)
 
-- Versión actual: **46**. Aparece en cada import local de módulo ES (`./db.js?v=46`), en las URLs de CSS/iconos/scripts en `index.html` y en `CACHE_NAME = 'hablame-v46'` en `sw.js`.
+- Versión actual: **51**. Aparece en cada import local de módulo ES (`./db.js?v=51`), en las URLs de CSS/iconos/scripts en `index.html` y en `CACHE_NAME = 'hablame-v51'` en `sw.js`.
 - Al publicar, sube el **mismo** número en todas partes (incluida la nota de versión en `SISTEMA.md`). Mezclar valores de `?v=` crea instancias duplicadas de módulos y rompe el estado compartido (especialmente el singleton `live` y la conexión a la DB).
 - Añade cada nuevo JS/CSS/asset a `PRECACHE` en `sw.js`, o no funcionará offline. `sw.js` no lleva query string.
 - Saltarse el incremento hace que los teléfonos conserven módulos/SW antiguos; commits anteriores corrigieron pantallas en blanco causadas exactamente por esto.
@@ -23,19 +23,19 @@ PWA estática y local-first de conversación en inglés. **No** hay `package.jso
 - Cada `js/views/*.js` exporta `mountX(container, { navigate })` y puede devolver una función de desmontaje (Charla delega sus hojas/paneles en `js/views/charla-word-sheet.js` y `js/views/charla-help.js`). El router limpia `#view` antes de montar; no conserves referencias al DOM entre rutas.
 - `js/live.js` es un singleton dueño del WebSocket de Gemini Live, micrófono (`AudioWorkletNode` vía `js/pcm-worklet.js` con respaldo `ScriptProcessorNode`), reproducción PCM, temporizadores, tool calls e historial de chat. Las vistas solo se suscriben a sus eventos `EventTarget` y nunca deben abrir un segundo socket Live principal.
 - Invariantes del protocolo Live: el modelo es `models/gemini-3.8-live` (voz `Aoede`, PCM16 16 kHz entrada / 24 kHz salida), cuyas constantes y reproductor PCM16 compartido viven en `js/live-audio.js`. Nunca envíes `thinkingConfig` en el setup de Live y nunca renderices `part.text` en la UI (puede filtrar razonamiento) — usa solo `outputTranscription.text` e `inputTranscription.text`.
-- Navegar fuera de Charla **no** debe detener Live. El callback de desmontaje solo quita listeners de la vista; al volver a Charla se redibuja el estado actual.
+- Navegar fuera de Charla **no** debe detener Live ni el temporizador Pomodoro (`js/pomodoro.js`). El callback de desmontaje solo quita listeners de la vista; al volver a Charla se redibuja el estado actual.
 - El chat escrito intenta primero Live en modo solo texto (`skipMic`) y solo cae a Flash HTTP como respaldo. Mantén ese orden; Flash es el respaldo por cuota, no el modo por defecto.
 - La pronunciación de palabras importa `pronounceWithLive` directamente desde `js/live-pronounce.js` (no existe `live.speakOnce`), con `js/tts.js` (`speakWordBrowser`) como respaldo. No debe tocar la sesión de charla y solo debe llamar a Live cuando `aiPermission === 'granted'`.
 - Las situaciones tienen una única fuente en `js/situations.js`, consumida por `js/views/temas.js` y `js/live.js` (`SITUATIONS_BY_ID` y `SITUATION_IDS_STR` en `TOOL_DECLARATIONS`). Cambia ese módulo para editar id, título o prompt.
 - No hay backend. `js/gemini.js` llama directamente a Google desde el navegador (`MODELS_LIGHT` para subtítulos/explicaciones/ayuda; `MODELS_CHAT` para el respaldo escrito en Flash mediante `apiSendTurn`; no existe `apiInitConversation`), y `DEFAULT_API_KEY` debe permanecer vacío. En desarrollo puede sembrarse una clave con `localStorage.hablame_api_key_seed`, tras lo cual se cifra (PBKDF2 + AES-GCM) en IndexedDB.
 - Protege toda llamada a Gemini (Live voz/texto, `pronounceWithLive`, Flash HTTP) detrás de `aiPermission === 'granted'`.
-- Aplica `minuteLimit` (por defecto 10 min) tanto en Live (`_startMinuteLimit` en `js/live.js`) como en turnos escritos (`isSessionOverLimit` en `js/views/charla.js`, para que el respaldo en Flash no pueda saltárselo).
+- Aplica `minuteLimit` (por defecto 10 min, `0 = Sin límite`) solo en sesiones con micrófono abierto (`_startMinuteLimit` en `js/live.js`); el chat escrito no tiene tope y el Pomodoro discreto (`js/pomodoro.js`) gestiona bloques voluntarios en Charla.
 
 ## Datos
 
 - IndexedDB `hablame_v1` es la fuente de verdad, abierta solo por `js/db.js`. Stores: `profile`, `vocabulary`, `settings`, `sessions` (`saveSession` poda automáticamente a las últimas 20 sesiones).
 - No subas `DB_VER` salvo que cambie el esquema, y no borres la DB para “arreglar” estado.
-- `settings` es clave/valor: `apiKey`, `aiPermission`, `uiTheme`, `minuteLimit`, `interests`, `onboardingDone`, `activeSession`, `voiceMs`, `searches`, más los flags internos `ls_migrated` (`js/db.js`) y `starter_vocab_seeded_v37` (`js/views/palabras.js`).
+- `settings` es clave/valor: `apiKey`, `aiPermission`, `uiTheme`, `minuteLimit`, `pomodoroConfig`, `interests`, `onboardingDone`, `activeSession`, `voiceMs`, `searches`, más el flag interno `ls_migrated` (`js/db.js`).
 - `activeSession` restaura la charla visible tras recargar. Restaurar no debe abrir el micrófono automáticamente.
 - El paso de datos entre vistas usa `sessionStorage`: `hablame_situation`, `hablame_practice_words`, `hablame_new_topic`.
 - El tema se guarda en IDB `settings.uiTheme` más `localStorage.hablame_theme`; el script inline en `index.html` evita el FOUC. Mantén ambas rutas funcionando.

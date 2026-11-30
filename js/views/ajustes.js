@@ -2,15 +2,15 @@
  * views/ajustes.js — Pantalla de ajustes (Rediseño UX IA)
  * Apariencia Crema/Tinta, clave cifrada, interruptor de permiso, minutos, intereses, uso y licencia Mural.
  */
-import { getSetting, setSetting } from '../db.js?v=46';
-import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=46';
-import { live } from '../live.js?v=46';
+import { getSetting, setSetting, clearUsageData } from '../db.js?v=51';
+import { encryptApiKey, normalizeApiKey } from '../gemini.js?v=51';
+import { live } from '../live.js?v=51';
 import {
   THEME_CREMA,
   THEME_TINTA,
   normalizeTheme,
   saveTheme,
-} from '../theme.js?v=46';
+} from '../theme.js?v=51';
 
 export async function mountAjustes(container) {
   container.innerHTML = `
@@ -84,14 +84,15 @@ export async function mountAjustes(container) {
       <!-- SESIÓN -->
       <div class="settings-block">
         <div class="settings-block__kicker">SESIÓN</div>
-        <div class="settings-block__title">Límite de minutos</div>
-        <div class="settings-block__sub">Se cierra con un saludo final al cumplirse.</div>
+        <div class="settings-block__title">Límite de voz</div>
+        <div class="settings-block__sub">Tope de seguridad para sesiones con micrófono. El chat escrito no tiene límite.</div>
         <div class="minute-pills" id="minute-pills">
           <button type="button" class="minute-pill" data-min="5">5 min</button>
           <button type="button" class="minute-pill" data-min="10">10 min</button>
           <button type="button" class="minute-pill" data-min="15">15 min</button>
           <button type="button" class="minute-pill" data-min="20">20 min</button>
           <button type="button" class="minute-pill" data-min="30">30 min</button>
+          <button type="button" class="minute-pill" data-min="0">Sin límite</button>
         </div>
       </div>
 
@@ -116,11 +117,12 @@ export async function mountAjustes(container) {
       <!-- DATOS DE USO -->
       <div class="settings-block">
         <div class="settings-block__kicker">DATOS DE USO</div>
-        <div class="settings-block__title">Tiempo de voz</div>
+        <div class="settings-block__title">Historial y progreso</div>
         <div id="voice-ms" class="settings-block__sub">0 s de voz</div>
-        <button id="btn-clear-usage" class="btn btn-secondary btn--sm" type="button">
+        <button id="btn-clear-usage" class="btn btn-danger-outline btn--sm" type="button">
           Borrar datos de uso
         </button>
+        <p id="usage-msg" class="settings-msg" hidden></p>
       </div>
 
       <!-- LICENCIA -->
@@ -169,14 +171,37 @@ SOFTWARE.</pre>
         </button>
       </div>
     </div>
+
+    <!-- Sheet de Confirmar Borrar datos de uso -->
+    <div id="clear-usage-backdrop" class="sheet-backdrop" hidden>
+      <div class="sheet" role="dialog" aria-labelledby="clear-usage-title">
+        <span class="sheet__handle"></span>
+        <h3 id="clear-usage-title" class="sheet__title">¿Borrar todos los datos de uso?</h3>
+        <p class="sheet__text">
+          Se borrarán tus conversaciones, tu libreta de palabras, tu nivel estimado y el tiempo de voz. Tu clave de API y preferencias se conservan.
+        </p>
+        <div class="word-sheet__actions">
+          <button id="btn-confirm-clear-usage" class="btn btn-danger-outline btn-full btn--lg" type="button">
+            Borrar todo
+          </button>
+          <button id="btn-cancel-clear-usage" class="btn btn-secondary btn-full btn--sm" type="button">
+            Cancelar
+          </button>
+        </div>
+      </div>
+    </div>
   `;
 
-  const keyInput       = container.querySelector('#key-input');
-  const keyMsg         = container.querySelector('#key-msg');
-  const interestsInput = container.querySelector('#interests-input');
-  const interestsMsg   = container.querySelector('#interests-msg');
-  const voiceMsEl      = container.querySelector('#voice-ms');
-  const aiStatusText   = container.querySelector('#ai-status-text');
+  const keyInput         = container.querySelector('#key-input');
+  const keyMsg           = container.querySelector('#key-msg');
+  const interestsInput   = container.querySelector('#interests-input');
+  const interestsMsg     = container.querySelector('#interests-msg');
+  const voiceMsEl        = container.querySelector('#voice-ms');
+  const usageMsg         = container.querySelector('#usage-msg');
+  const clearBackdrop    = container.querySelector('#clear-usage-backdrop');
+  const btnConfirmClear  = container.querySelector('#btn-confirm-clear-usage');
+  const btnCancelClear   = container.querySelector('#btn-cancel-clear-usage');
+  const aiStatusText     = container.querySelector('#ai-status-text');
   const btnToggleAi    = container.querySelector('#btn-toggle-ai');
   const minPills       = container.querySelectorAll('#minute-pills .minute-pill');
   const styleCards     = container.querySelectorAll('.style-card');
@@ -193,7 +218,7 @@ SOFTWARE.</pre>
     getSetting('uiTheme'),
   ]);
 
-  minuteLimit = minuteLimit ?? 10;
+  minuteLimit = minuteLimit != null ? Number(minuteLimit) : 10;
   aiPermission = aiPermission === 'granted' ? 'granted' : 'withdrawn';
   let currentTheme = normalizeTheme(
     uiTheme || document.documentElement.getAttribute('data-theme')
@@ -240,7 +265,7 @@ SOFTWARE.</pre>
   });
 
   function updateMinUi(val) {
-    minuteLimit = Math.max(1, Math.min(60, val));
+    minuteLimit = val === 0 ? 0 : Math.max(1, Math.min(60, val));
     minPills.forEach((p) => {
       p.classList.toggle('active', parseInt(p.dataset.min, 10) === minuteLimit);
     });
@@ -298,10 +323,33 @@ SOFTWARE.</pre>
     setTimeout(() => { interestsMsg.hidden = true; }, 2200);
   });
 
-  container.querySelector('#btn-clear-usage').addEventListener('click', async () => {
-    await setSetting('voiceMs', 0);
-    await setSetting('searches', 0);
-    voiceMsEl.textContent = formatVoiceTime(0);
+  container.querySelector('#btn-clear-usage').addEventListener('click', () => {
+    clearBackdrop.hidden = false;
+  });
+  btnCancelClear.addEventListener('click', () => {
+    clearBackdrop.hidden = true;
+  });
+  clearBackdrop.addEventListener('click', (e) => {
+    if (e.target === clearBackdrop) clearBackdrop.hidden = true;
+  });
+  btnConfirmClear.addEventListener('click', async () => {
+    btnConfirmClear.disabled = true;
+    try {
+      await live.resetUsageState();
+      await clearUsageData();
+      try {
+        sessionStorage.removeItem('hablame_situation');
+        sessionStorage.removeItem('hablame_practice_words');
+        sessionStorage.removeItem('hablame_new_topic');
+      } catch (_) {}
+      voiceMsEl.textContent = formatVoiceTime(0);
+      clearBackdrop.hidden = true;
+      usageMsg.hidden = false;
+      usageMsg.textContent = 'Datos de uso borrados.';
+      setTimeout(() => { usageMsg.hidden = true; }, 2600);
+    } finally {
+      btnConfirmClear.disabled = false;
+    }
   });
 
   btnShowNotice.addEventListener('click', () => { noticeBackdrop.hidden = false; });

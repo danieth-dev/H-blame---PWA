@@ -2,7 +2,7 @@
    Estrategia: network-first; cache solo sin conexion.
    Subir CACHE_NAME en cada publicacion.
 */
-const CACHE_NAME = 'hablame-v46';
+const CACHE_NAME = 'hablame-v51';
 
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'SKIP_WAITING') self.skipWaiting();
@@ -23,6 +23,7 @@ const PRECACHE = [
   './js/live-audio.js',
   './js/live-pronounce.js',
   './js/pcm-worklet.js',
+  './js/pomodoro.js',
   './js/situations.js',
   './js/theme.js',
   './js/tts.js',

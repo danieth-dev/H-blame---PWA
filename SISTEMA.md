@@ -73,11 +73,11 @@ Basada en la curva de olvido de ley de potencia (Wickelgren 1974 / FSRS) y princ
 
 ### Sesión y navegación
 
-- Cambiar de ruta **no** mata Live; al volver a Charla se redibuja el estado.
+- Cambiar de ruta **no** mata Live ni el Pomodoro (`js/pomodoro.js`); al volver a Charla se redibuja el estado.
 - Recargar restaura `activeSession` (historial visible); Live **no** auto-abre el mic.
 - Reconexión: historial inyectado una vez como contexto privado (no releer en voz alta).
 - «Nueva charla»: confirma → archiva/borra solo la charla visible → sesión limpia; no borra vocabulario ni perfil.
-- Idle: recordatorio ~15 s; cierre ~30 s. Límite de minutos cierra la sesión.
+- Idle: recordatorio ~15 s; cierre ~30 s. Límite de voz (`minuteLimit`, `0 = Sin límite`) solo aplica con micrófono abierto; el chat escrito es libre y el Pomodoro en Charla permite bloques discretos con tiempo oculto o visible.
 
 ## Datos en el dispositivo (local-first)
 
@@ -97,14 +97,14 @@ Base de datos: **IndexedDB** `hablame_v1` (un solo módulo `js/db.js`).
 | `apiKey` | string cifrado (PBKDF2 + AES-GCM) | `null` | Clave Gemini (nunca en el repo) |
 | `aiPermission` | `"granted"` \| `"withdrawn"` | `"withdrawn"` | Consentimiento voz/texto → Gemini |
 | `uiTheme` | `"crema"` \| `"tinta"` | `"tinta"` | Tema visual elegido en Ajustes |
-| `minuteLimit` | number | 10 | Límite de minutos por sesión |
+| `minuteLimit` | number | 10 | Tope de seguridad de voz en minutos (`0 = Sin límite`) |
+| `pomodoroConfig` | object | `{focusMin:10,...}` | Preferencias del Pomodoro discreto |
 | `interests` | string | `""` | Temas de interés |
 | `onboardingDone` | boolean | false | Bienvenida completada |
 | `activeSession` | object | `null` | Charla visible (recargar no la pierde) |
 | `voiceMs` | number | 0 | Tiempo de voz acumulado |
 | `searches` | number | 0 | Contador de consultas de actualidad |
 | `ls_migrated` | boolean | false | Flag interno de migración `localStorage` |
-| `starter_vocab_seeded_v37` | boolean | false | Flag interno de vocabulario inicial |
 
 ## Rutas (hash router)
 
@@ -120,7 +120,7 @@ Base de datos: **IndexedDB** `hablame_v1` (un solo módulo `js/db.js`).
 
 1. Menú contextual desactivado salvo `.selectable`; sin drag de vínculos; scroll con `touch-action: pan-y` y `overscroll-behavior: contain`.
 2. Controles custom (pills, steppers); sin `<select>` nativo de Android.
-3. Service Worker **red-primero**; caché `hablame-v46` (`updateViaCache: 'none'`, reload al activar). Imports JS con `?v=46` en cadena (gemini/live/db).
+3. Service Worker **red-primero**; caché `hablame-v51` (`updateViaCache: 'none'`, reload al activar). Imports JS con `?v=51` en cadena (gemini/live/db).
    - Cabecera: solo wordmark «Háblame» (sin icono).
    - Iconos PWA: `icons/icon-*.png` con `purpose: any`; `icons/icon-maskable-*.png` con `purpose: maskable` (pájaro al 52 % en zona segura). Apple: `icon-512` a sangre. Tras cambiar iconos hay que borrar el acceso directo e instalar de nuevo.
    - Marca: `assets/logo.png` (bienvenida); fuentes en `assets/brand/`.

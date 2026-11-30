@@ -1,11 +1,11 @@
 ﻿/**
  * views/temas.js — Selector de situación + tarjeta dorada "Para hoy" (Rediseño UX IA)
  */
-import { icon } from '../icons.js?v=46';
-import { THEME_TINTA, normalizeTheme } from '../theme.js?v=46';
-import { getAllVocabulary } from '../db.js?v=46';
-import { applyVocabularyDecay, pickReviewLemmas } from '../pedagogy.js?v=46';
-import { SITUATIONS_LIST } from '../situations.js?v=46';
+import { icon } from '../icons.js?v=51';
+import { THEME_TINTA, normalizeTheme } from '../theme.js?v=51';
+import { getAllVocabulary } from '../db.js?v=51';
+import { applyVocabularyDecay, pickReviewLemmas } from '../pedagogy.js?v=51';
+import { SITUATIONS_LIST } from '../situations.js?v=51';
 
 function themeCardColor(theme) {
   const mode = normalizeTheme(document.documentElement.getAttribute('data-theme'));
@@ -13,7 +13,7 @@ function themeCardColor(theme) {
 }
 
 export async function mountTemas(container, { navigate }) {
-  let reviewWords = ['fun', 'although', 'dream'];
+  let reviewWords = [];
 
   container.innerHTML = `
     <div class="view-temas">
@@ -22,10 +22,10 @@ export async function mountTemas(container, { navigate }) {
         <p class="view-subtitle">Elige de qué quieres hablar hoy.</p>
       </div>
 
-      <button id="btn-today-review" type="button" class="today-review-banner">
+      <button id="btn-today-review" type="button" class="today-review-banner" hidden>
         <span class="flex-1">
           <span class="today-review-banner__kicker">PARA HOY</span>
-          <span id="today-review-label" class="today-review-banner__main">Repasar 3 palabras</span>
+          <span id="today-review-label" class="today-review-banner__main">Repasar palabras</span>
         </span>
         ${icon.mic({ size: 28 })}
       </button>
@@ -39,6 +39,7 @@ export async function mountTemas(container, { navigate }) {
   const todayLabel = container.querySelector('#today-review-label');
 
   btnTodayReview.addEventListener('click', () => {
+    if (!reviewWords.length) return;
     try {
       sessionStorage.removeItem('hablame_situation');
       sessionStorage.setItem('hablame_practice_words', JSON.stringify(reviewWords));
@@ -80,9 +81,14 @@ export async function mountTemas(container, { navigate }) {
     if (!container.isConnected) return;
     const { items } = applyVocabularyDecay(raw);
     reviewWords = pickReviewLemmas(items, 3);
-    const count = reviewWords.length || 3;
-    if (todayLabel) {
-      todayLabel.textContent = `Repasar ${count} ${count === 1 ? 'palabra' : 'palabras'}`;
+    if (reviewWords.length) {
+      const count = reviewWords.length;
+      if (todayLabel) {
+        todayLabel.textContent = `Repasar ${count} ${count === 1 ? 'palabra' : 'palabras'}`;
+      }
+      btnTodayReview.hidden = false;
+    } else {
+      btnTodayReview.hidden = true;
     }
   } catch (_) {}
 }

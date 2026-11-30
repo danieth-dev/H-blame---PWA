@@ -1,10 +1,21 @@
 ﻿/**
  * views/charla-word-sheet.js — Subcontrolador de la hoja de palabra en Charla.
  */
-import { apiExplainWord, clearExplainCache } from '../gemini.js?v=46';
-import { live } from '../live.js?v=46';
-import { pronounceWithLive } from '../live-pronounce.js?v=46';
-import { speakWordBrowser } from '../tts.js?v=46';
+import { apiExplainWord, clearExplainCache } from '../gemini.js?v=51';
+import { live } from '../live.js?v=51';
+import { pronounceWithLive } from '../live-pronounce.js?v=51';
+import { speakWordBrowser } from '../tts.js?v=51';
+
+function compactMeaning(text, maxLen = 96) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  const m = /^(.+?[.!?])(?:\s|$)/.exec(clean);
+  if (m && m[1].length <= maxLen) return m[1];
+  let cut = clean.slice(0, maxLen - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  if (lastSpace > maxLen * 0.5) cut = cut.slice(0, lastSpace);
+  return cut.replace(/[,;:\s]+$/, '') + '…';
+}
 
 export function createWordSheet(
   container,
@@ -104,7 +115,7 @@ export function createWordSheet(
   practiceBtn.addEventListener('click', async () => {
     if (!ready) return;
     const target = (word || titleEl.textContent || '').trim();
-    const meaningSnap = meaning.trim().slice(0, 120);
+    const meaningSnap = compactMeaning(meaning, 96);
     const quoteSnap = (example || sentence || '').trim().slice(0, 140);
     backdrop.hidden = true;
     if (!target) return;
@@ -139,6 +150,7 @@ export function createWordSheet(
       word = nextWord;
       sentence = nextSentence;
       titleEl.textContent = nextWord;
+      speakBtn.setAttribute('aria-label', `Escuchar ${nextWord}`);
       speakBtn.disabled = false;
       backdrop.hidden = false;
       await loadExplain({ force: false });

@@ -15,22 +15,24 @@ import {
   setSetting,
   saveSession,
   getProfile,
+  putProfile,
   getAllVocabulary,
-} from '../db.js?v=46';
+} from '../db.js?v=51';
 import {
   apiSendTurn,
   apiSubtitle,
-} from '../gemini.js?v=46';
-import { pacingInstruction } from '../learning.js?v=46';
+} from '../gemini.js?v=51';
+import { pacingInstruction } from '../learning.js?v=51';
 import {
   getDefaultProfile,
-  getOverdueVocabulary,
+  pickReviewLemmas,
   LEVEL_DESCRIPTIONS,
-} from '../pedagogy.js?v=46';
-import { live } from '../live.js?v=46';
-import { icon, setBtnIconLabel } from '../icons.js?v=46';
-import { createWordSheet } from './charla-word-sheet.js?v=46';
-import { createHelpPanel } from './charla-help.js?v=46';
+} from '../pedagogy.js?v=51';
+import { live } from '../live.js?v=51';
+import { pomodoro } from '../pomodoro.js?v=51';
+import { icon, setBtnIconLabel } from '../icons.js?v=51';
+import { createWordSheet } from './charla-word-sheet.js?v=51';
+import { createHelpPanel } from './charla-help.js?v=51';
 
 export async function mountCharla(container, { navigate }) {
   let history = [];
@@ -40,7 +42,6 @@ export async function mountCharla(container, { navigate }) {
   let sessionActive = false;
   let pendingActionAfterAiGrant = null;
   let interests = (await getSetting('interests')) ?? '';
-  let minuteLimitSetting = (await getSetting('minuteLimit')) ?? 10;
   let sessionStartedAt = null;
   let practiceWords = [];
   let currentTutorBubbleId = null;
@@ -75,13 +76,28 @@ export async function mountCharla(container, { navigate }) {
 
   container.innerHTML = `
     <div class="view-charla" id="charla-root">
-      <!-- Sub-barra superior: Situación · Cambiar | ES | + -->
+      <!-- Sub-barra superior: Situación · Cambiar | Pomodoro | ES | + -->
       <div class="charla-topbar">
         <button id="btn-change-topic" type="button" class="charla-topic-btn" aria-label="Cambiar situación">
           ${icon.pin({ size: 20 })}
           <span id="situation-label">Libre · Cambiar</span>
         </button>
         <span class="flex-1"></span>
+        <button
+          id="btn-pomodoro"
+          type="button"
+          class="btn-circle pomo-btn"
+          aria-label="Temporizador Pomodoro"
+          aria-pressed="false"
+        >
+          <svg class="pomo-ring" viewBox="0 0 44 44" aria-hidden="true" hidden>
+            <circle class="pomo-ring__bg" cx="22" cy="22" r="20"></circle>
+            <circle class="pomo-ring__fg" cx="22" cy="22" r="20" stroke-dasharray="125.66" stroke-dashoffset="125.66"></circle>
+          </svg>
+          <span class="pomo-btn__icon" aria-hidden="true">${icon.clock({ size: 20 })}</span>
+          <span class="pomo-btn__time" hidden>10:00</span>
+          <span class="pomo-btn__dot" hidden aria-hidden="true"></span>
+        </button>
         <button
           id="btn-meaning"
           type="button"
@@ -235,6 +251,96 @@ export async function mountCharla(container, { navigate }) {
         </div>
       </div>
     </div>
+
+    <!-- Bottom Sheet: Pomodoro de práctica -->
+    <div id="pomodoro-sheet-backdrop" class="sheet-backdrop" hidden>
+      <div class="sheet" role="dialog" aria-labelledby="pomodoro-sheet-title">
+        <span class="sheet__handle"></span>
+        <h3 id="pomodoro-sheet-title" class="sheet__title">Pomodoro de práctica</h3>
+
+        <div id="pomo-status-box" class="pomo-status-box" hidden>
+          <div id="pomo-phase-label" class="pomo-status-box__phase">Enfoque en curso</div>
+          <div id="pomo-readout" class="pomo-status-box__readout">Tiempo oculto · corriendo sin presión</div>
+          <button id="btn-pomo-peek" type="button" class="pomo-peek-btn" hidden>
+            Asomarme al tiempo
+          </button>
+        </div>
+
+        <div id="pomo-duration-wrap">
+          <div class="pomo-section-label">Duración del bloque</div>
+          <div class="minute-pills" id="pomo-focus-pills">
+            <button type="button" class="minute-pill" data-min="5">5 min</button>
+            <button type="button" class="minute-pill active" data-min="10">10 min</button>
+            <button type="button" class="minute-pill" data-min="15">15 min</button>
+            <button type="button" class="minute-pill" data-min="20">20 min</button>
+            <button type="button" class="minute-pill" data-min="25">25 min</button>
+          </div>
+        </div>
+
+        <div class="pomo-switch-row">
+          <div>
+            <div class="pomo-switch-row__label">Ocultar tiempo mientras practico</div>
+            <div class="pomo-switch-row__sub">Corre en silencio para no agobiarte mirando el reloj.</div>
+          </div>
+          <button
+            id="btn-pomo-hide"
+            type="button"
+            role="switch"
+            aria-checked="true"
+            aria-label="Ocultar tiempo mientras practico"
+            class="toggle-switch"
+          >
+            <span class="toggle-switch__thumb"></span>
+          </button>
+        </div>
+
+        <div class="pomo-switch-row">
+          <div>
+            <div class="pomo-switch-row__label">Cerrar voz al terminar</div>
+            <div class="pomo-switch-row__sub">Despide el micrófono al cumplirse el bloque.</div>
+          </div>
+          <button
+            id="btn-pomo-stop-mic"
+            type="button"
+            role="switch"
+            aria-checked="true"
+            aria-label="Cerrar voz al terminar"
+            class="toggle-switch"
+          >
+            <span class="toggle-switch__thumb"></span>
+          </button>
+        </div>
+
+        <div class="word-sheet__actions">
+          <button id="btn-pomo-start" class="btn btn-gold btn-full btn--lg" type="button">
+            Iniciar Pomodoro
+          </button>
+          <button id="btn-pomo-break" class="btn btn-gold btn-full btn--lg" type="button" hidden>
+            Descanso (5 min)
+          </button>
+          <button id="btn-pomo-pause" class="btn btn-gold btn-full" type="button" hidden>
+            Pausar
+          </button>
+          <div id="pomo-running-row" class="pomo-actions-grid" hidden>
+            <button id="btn-pomo-plus5" class="btn btn-secondary btn-full btn--sm" type="button">
+              +5 min
+            </button>
+            <button id="btn-pomo-stop" class="btn btn-danger-outline btn-full btn--sm" type="button">
+              Detener
+            </button>
+          </div>
+          <button id="btn-pomo-plus5-done" class="btn btn-secondary btn-full btn--sm" type="button" hidden>
+            +5 min más
+          </button>
+          <button id="btn-pomo-done-close" class="btn btn-secondary btn-full btn--sm" type="button" hidden>
+            Seguir libre
+          </button>
+          <button id="btn-pomo-close" class="btn btn-secondary btn-full btn--sm" type="button">
+            Cerrar
+          </button>
+        </div>
+      </div>
+    </div>
   `;
 
   const chatScroll         = container.querySelector('#chat-scroll');
@@ -243,6 +349,30 @@ export async function mountCharla(container, { navigate }) {
   const btnSend            = container.querySelector('#btn-send');
   const btnMeaning         = container.querySelector('#btn-meaning');
   const btnNew             = container.querySelector('#btn-new');
+  const btnPomodoro        = container.querySelector('#btn-pomodoro');
+  const pomoRingSvg        = container.querySelector('#btn-pomodoro .pomo-ring');
+  const pomoRingFg         = container.querySelector('#btn-pomodoro .pomo-ring__fg');
+  const pomoIconEl         = container.querySelector('#btn-pomodoro .pomo-btn__icon');
+  const pomoTimeEl         = container.querySelector('#btn-pomodoro .pomo-btn__time');
+  const pomoDotEl          = container.querySelector('#btn-pomodoro .pomo-btn__dot');
+  const pomoBackdrop       = container.querySelector('#pomodoro-sheet-backdrop');
+  const pomoStatusBox      = container.querySelector('#pomo-status-box');
+  const pomoPhaseLabel     = container.querySelector('#pomo-phase-label');
+  const pomoReadout        = container.querySelector('#pomo-readout');
+  const btnPomoPeek        = container.querySelector('#btn-pomo-peek');
+  const pomoDurationWrap   = container.querySelector('#pomo-duration-wrap');
+  const pomoFocusPills     = container.querySelectorAll('#pomo-focus-pills .minute-pill');
+  const btnPomoHide        = container.querySelector('#btn-pomo-hide');
+  const btnPomoStopMic     = container.querySelector('#btn-pomo-stop-mic');
+  const btnPomoStart       = container.querySelector('#btn-pomo-start');
+  const btnPomoBreak       = container.querySelector('#btn-pomo-break');
+  const btnPomoPause       = container.querySelector('#btn-pomo-pause');
+  const pomoRunningRow     = container.querySelector('#pomo-running-row');
+  const btnPomoPlus5       = container.querySelector('#btn-pomo-plus5');
+  const btnPomoStop        = container.querySelector('#btn-pomo-stop');
+  const btnPomoPlus5Done   = container.querySelector('#btn-pomo-plus5-done');
+  const btnPomoDoneClose   = container.querySelector('#btn-pomo-done-close');
+  const btnPomoClose       = container.querySelector('#btn-pomo-close');
   const textInput          = container.querySelector('#text-input');
   const typeRow            = container.querySelector('#type-row');
   const situationLabel     = container.querySelector('#situation-label');
@@ -367,20 +497,30 @@ export async function mountCharla(container, { navigate }) {
         </div>
         <div class="charla-empty__actions">
           <button type="button" class="help-starter-pill" data-empty-action="greet">Empezar con saludo</button>
-          <button type="button" class="help-starter-pill" data-empty-action="srs">Repasar 3 palabras</button>
+          <button type="button" class="help-starter-pill" data-empty-action="srs" hidden>Repasar palabras</button>
           <button type="button" class="help-starter-pill" data-empty-action="topic">Elegir tema</button>
         </div>
       `;
+      const srsBtn = empty.querySelector('[data-empty-action="srs"]');
       empty.querySelector('[data-empty-action="greet"]')?.addEventListener('click', () => {
         ensureAiPermission(() => startLive({ forceGreeting: true, skipMic: true }));
       });
-      empty.querySelector('[data-empty-action="srs"]')?.addEventListener('click', async () => {
+      srsBtn?.addEventListener('click', async () => {
         const vocab = await getAllVocabulary('en');
-        const due = getOverdueVocabulary(vocab || [], 3).map((v) => v.lemma);
-        practiceWords = due.length ? due : ['fun', 'although', 'dream'];
+        const due = pickReviewLemmas(vocab || [], 3);
+        if (!due.length) return;
+        practiceWords = due;
         renderSrsTargetBar();
         ensureAiPermission(() => startLive({ forceGreeting: true, skipMic: true }));
       });
+      getAllVocabulary('en').then((vocab) => {
+        if (!srsBtn || !empty.isConnected) return;
+        const due = pickReviewLemmas(vocab || [], 3);
+        if (due.length) {
+          srsBtn.textContent = `Repasar ${due.length} ${due.length === 1 ? 'palabra' : 'palabras'}`;
+          srsBtn.hidden = false;
+        }
+      }).catch(() => {});
       empty.querySelector('[data-empty-action="topic"]')?.addEventListener('click', () => {
         navigate('/temas');
       });
@@ -946,7 +1086,7 @@ export async function mountCharla(container, { navigate }) {
     btnType.classList.toggle('btn-circle-lg--active', !typeRow.hidden);
     if (!typeRow.hidden) {
       textInput.focus();
-      scrollToBottom(true);
+      chatScroll.scrollTop = chatScroll.scrollHeight;
     }
     syncIdlePause();
   });
@@ -955,7 +1095,7 @@ export async function mountCharla(container, { navigate }) {
     return /quota|billing|rate.?limit|resource.?exhausted|429/i.test(String(err?.message || err || ''));
   }
 
-  async function sendTypedViaLive(text, historyBefore) {
+  async function sendTypedViaLive(text, historyBefore, { usedHelp = false } = {}) {
     const wasReady = live.ready;
     if (!live.active && !live.starting) {
       const ok = await startLive({
@@ -970,7 +1110,7 @@ export async function mountCharla(container, { navigate }) {
     if (!(live.active || live.ready)) return false;
     if (!(await live.waitReady(8000))) return false;
     if (!wasReady) await new Promise((r) => setTimeout(r, 300));
-    return !!(await live.sendClientText(text, true));
+    return !!(await live.sendClientText(text, true, { usedHelp }));
   }
 
   async function processFlashAssessment(userText, assessment) {
@@ -1015,6 +1155,7 @@ export async function mountCharla(container, { navigate }) {
           practiceWords,
           currentLevel,
           levelFocus: LEVEL_DESCRIPTIONS[currentLevel]?.focus || '',
+          levelGuide: LEVEL_DESCRIPTIONS[currentLevel]?.guide || '',
           rememberedFacts: prof.rememberedFacts || [],
           history: (historyBefore || history).slice(-20),
           lastUserTurn: {
@@ -1024,6 +1165,7 @@ export async function mountCharla(container, { navigate }) {
             usedHelp: usedHelpInTurn,
           },
           pacingInstruction: pacingInstruction(prof.pacing || 'suave'),
+          enableSearch: Boolean(situation && /recent web search/i.test(situation)),
         });
         const tutorText = (result.tutorSpeech || '').trim();
         if (!tutorText) throw new Error('EMPTY_REPLY');
@@ -1052,25 +1194,10 @@ export async function mountCharla(container, { navigate }) {
     throw lastErr || new Error('FLASH_FAILED');
   }
 
-  function isSessionOverLimit() {
-    return (
-      !!sessionStartedAt &&
-      Date.now() - sessionStartedAt >= (Number(minuteLimitSetting) || 10) * 60 * 1000
-    );
-  }
-
   async function sendTyped() {
     if (sendingTyped) return;
     const text = textInput.value.trim();
     if (!text) return;
-    if (isSessionOverLimit()) {
-      renderSystemCard('Se alcanzó el límite de minutos de esta charla.', {
-        id: 'sys_limit',
-        ctaLabel: 'Nueva charla',
-        onCta: () => btnNew.click(),
-      });
-      return;
-    }
 
     ensureAiPermission(async () => {
       if (sendingTyped) return;
@@ -1091,7 +1218,7 @@ export async function mountCharla(container, { navigate }) {
         persistActiveSession();
 
         try {
-          if (await sendTypedViaLive(text, historyBefore)) {
+          if (await sendTypedViaLive(text, historyBefore, { usedHelp: usedHelpInTurn })) {
             usedHelpInTurn = false;
             syncMicButton();
             return;
@@ -1146,7 +1273,16 @@ export async function mountCharla(container, { navigate }) {
       return lastTutor?.text || 'What do you usually do to relax after a long day?';
     },
     isMeaningVisible: () => meaningVisible,
-    onUsedHelp: () => { usedHelpInTurn = true; },
+    onUsedHelp: () => {
+      usedHelpInTurn = true;
+      live.markUsedHelp();
+      live.setGentlePace();
+      getProfile('en')
+        .then((p) => {
+          if (p && p.pacing !== 'suave') return putProfile({ ...p, pacing: 'suave' });
+        })
+        .catch(() => {});
+    },
     onToggle: syncIdlePause,
     onSelectStarter: (prefix) => {
       typeRow.hidden = false;
@@ -1257,7 +1393,179 @@ export async function mountCharla(container, { navigate }) {
   syncMicButton();
   live.setMeaningVisible(meaningVisible);
 
-  // Unmount: NO matar Live; solo desuscribir eventos de vista
+  // ── Temporizador Pomodoro discreto ────────────────────────────────────
+  let peekingPomoTime = false;
+  const RING_CIRCUMFERENCE = 125.66;
+
+  function openPomodoroSheet() {
+    peekingPomoTime = false;
+    pomoBackdrop.hidden = false;
+    pomodoro.setSheetOpen(true);
+    syncPomodoroUi(pomodoro.getSnapshot());
+  }
+  function closePomodoroSheet() {
+    peekingPomoTime = false;
+    pomoBackdrop.hidden = true;
+    pomodoro.setSheetOpen(false);
+  }
+
+  function syncPomodoroUi(snap) {
+    if (!snap) return;
+    const { phase, paused, progress, formatted, config } = snap;
+    const isRunningOrPaused = phase === 'focus' || phase === 'break';
+    const isDone = phase === 'done_focus' || phase === 'done_break';
+    const showRingClock = isRunningOrPaused && !config.hideTime;
+    const showQuietDot = isRunningOrPaused && config.hideTime;
+
+    btnPomodoro.dataset.phase = phase;
+    btnPomodoro.dataset.paused = paused ? '1' : '0';
+    btnPomodoro.setAttribute('aria-pressed', isRunningOrPaused ? 'true' : 'false');
+    btnPomodoro.setAttribute(
+      'aria-label',
+      isRunningOrPaused
+        ? config.hideTime
+          ? 'Pomodoro en curso (tiempo oculto)'
+          : `Pomodoro ${phase === 'break' ? 'descanso' : 'enfoque'}: ${formatted}`
+        : 'Temporizador Pomodoro'
+    );
+
+    pomoRingSvg.hidden = !showRingClock;
+    pomoTimeEl.hidden = !showRingClock;
+    pomoIconEl.hidden = showRingClock;
+    pomoDotEl.hidden = !showQuietDot;
+    if (showRingClock) {
+      pomoTimeEl.textContent = formatted;
+      const offset = RING_CIRCUMFERENCE * (1 - progress);
+      pomoRingFg.style.strokeDashoffset = offset.toFixed(2);
+    }
+
+    pomoFocusPills.forEach((p) => {
+      p.classList.toggle('active', parseInt(p.dataset.min, 10) === config.focusMin);
+    });
+    btnPomoHide.setAttribute('aria-checked', config.hideTime ? 'true' : 'false');
+    btnPomoStopMic.setAttribute('aria-checked', config.stopMicOnEnd ? 'true' : 'false');
+
+    pomoDurationWrap.hidden = isRunningOrPaused || phase === 'done_focus';
+    pomoStatusBox.hidden = phase === 'idle';
+    if (isRunningOrPaused) {
+      pomoPhaseLabel.dataset.phase = phase;
+      pomoPhaseLabel.textContent = paused
+        ? 'En pausa'
+        : phase === 'break'
+          ? 'Descanso en curso'
+          : 'Enfoque en curso';
+      const hideReadout = config.hideTime && !peekingPomoTime;
+      pomoReadout.dataset.hidden = hideReadout ? '1' : '0';
+      pomoReadout.textContent = hideReadout ? 'Tiempo oculto · corriendo sin presión' : formatted;
+      btnPomoPeek.hidden = !(config.hideTime && !peekingPomoTime);
+    } else if (isDone) {
+      pomoPhaseLabel.dataset.phase = phase === 'done_break' ? 'break' : 'focus';
+      pomoPhaseLabel.textContent = phase === 'done_break' ? 'Descanso terminado' : '¡Bloque completado!';
+      pomoReadout.dataset.hidden = '0';
+      pomoReadout.textContent = phase === 'done_break' ? `${config.breakMin} min listos` : `${config.focusMin} min de enfoque`;
+      btnPomoPeek.hidden = true;
+    }
+
+    btnPomoStart.hidden = !(phase === 'idle' || phase === 'done_break');
+    btnPomoStart.textContent = phase === 'done_break' ? 'Nuevo bloque' : 'Iniciar Pomodoro';
+    btnPomoBreak.hidden = phase !== 'done_focus';
+    btnPomoBreak.textContent = `Descanso (${config.breakMin} min)`;
+    btnPomoPause.hidden = !isRunningOrPaused;
+    btnPomoPause.textContent = paused ? 'Reanudar' : 'Pausar';
+    pomoRunningRow.hidden = !isRunningOrPaused;
+    btnPomoPlus5Done.hidden = phase !== 'done_focus';
+    btnPomoDoneClose.hidden = !isDone;
+    btnPomoDoneClose.textContent = phase === 'done_focus' ? 'Seguir libre' : 'Cerrar';
+    btnPomoClose.hidden = isDone;
+  }
+
+  function onPomodoroChange(e) {
+    syncPomodoroUi(e.detail || pomodoro.getSnapshot());
+  }
+
+  function onPomodoroComplete(e) {
+    const detail = e.detail || {};
+    if (detail.phase === 'focus') {
+      if (detail.stopMicOnEnd && live.active && !live.textOnly) {
+        live.stop('limit');
+      }
+      renderSystemCard(`Bloque de ${detail.focusMin} min completado.`, {
+        id: 'sys_pomo_done',
+        ctaLabel: 'Abrir Pomodoro',
+        onCta: openPomodoroSheet,
+      });
+    } else if (detail.phase === 'break') {
+      renderSystemCard(`Descanso de ${detail.breakMin} min terminado. ¿Listo para otro bloque?`, {
+        id: 'sys_pomo_break_done',
+        ctaLabel: 'Abrir Pomodoro',
+        onCta: openPomodoroSheet,
+      });
+    }
+    syncPomodoroUi(pomodoro.getSnapshot());
+  }
+
+  btnPomodoro.addEventListener('click', openPomodoroSheet);
+  btnPomoClose.addEventListener('click', closePomodoroSheet);
+  pomoBackdrop.addEventListener('click', (e) => {
+    if (e.target === pomoBackdrop) closePomodoroSheet();
+  });
+  btnPomoPeek.addEventListener('click', () => {
+    peekingPomoTime = true;
+    syncPomodoroUi(pomodoro.getSnapshot());
+  });
+  pomoFocusPills.forEach((p) => {
+    p.addEventListener('click', () => {
+      pomodoro.updateConfig({ focusMin: parseInt(p.dataset.min, 10) });
+    });
+  });
+  btnPomoHide.addEventListener('click', () => {
+    const cur = pomodoro.getSnapshot().config.hideTime;
+    peekingPomoTime = false;
+    pomodoro.updateConfig({ hideTime: !cur });
+  });
+  btnPomoStopMic.addEventListener('click', () => {
+    const cur = pomodoro.getSnapshot().config.stopMicOnEnd;
+    pomodoro.updateConfig({ stopMicOnEnd: !cur });
+  });
+  btnPomoStart.addEventListener('click', () => {
+    chatScroll.querySelector('[data-sys-id="sys_pomo_done"]')?.remove();
+    chatScroll.querySelector('[data-sys-id="sys_pomo_break_done"]')?.remove();
+    pomodoro.startFocus();
+    closePomodoroSheet();
+  });
+  btnPomoBreak.addEventListener('click', () => {
+    chatScroll.querySelector('[data-sys-id="sys_pomo_done"]')?.remove();
+    pomodoro.startBreak();
+    closePomodoroSheet();
+  });
+  btnPomoPause.addEventListener('click', () => {
+    const snap = pomodoro.getSnapshot();
+    if (snap.paused) pomodoro.resume();
+    else pomodoro.pause();
+  });
+  btnPomoPlus5.addEventListener('click', () => {
+    pomodoro.addMinutes(5);
+  });
+  btnPomoPlus5Done.addEventListener('click', () => {
+    chatScroll.querySelector('[data-sys-id="sys_pomo_done"]')?.remove();
+    pomodoro.addMinutes(5);
+    closePomodoroSheet();
+  });
+  btnPomoStop.addEventListener('click', () => {
+    pomodoro.stop();
+    closePomodoroSheet();
+  });
+  btnPomoDoneClose.addEventListener('click', () => {
+    pomodoro.stop();
+    closePomodoroSheet();
+  });
+
+  pomodoro.addEventListener('change', onPomodoroChange);
+  pomodoro.addEventListener('complete', onPomodoroComplete);
+  await pomodoro.loadConfig();
+  syncPomodoroUi(pomodoro.getSnapshot());
+
+  // Unmount: NO matar Live ni Pomodoro; solo desuscribir eventos de vista
   return () => {
     live.setIdlePaused(false);
     live.removeEventListener('started', onStarted);
@@ -1271,6 +1579,10 @@ export async function mountCharla(container, { navigate }) {
     live.removeEventListener('needSubtitle', onNeedSubtitle);
     live.removeEventListener('error', onError);
     live.removeEventListener('situation', onSituation);
+    pomodoro.removeEventListener('change', onPomodoroChange);
+    pomodoro.removeEventListener('complete', onPomodoroComplete);
+    pomodoro.setSheetOpen(false);
+    pomoBackdrop.hidden = true;
     wordSheet.destroy();
     aiPermBackdrop.hidden = true;
     confirmNewBackdrop.hidden = true;

@@ -147,6 +147,28 @@ export function saveSession(session) {
   });
 }
 
+/**
+ * Borra todos los datos de uso y aprendizaje (perfil, vocabulario, sesiones, charla activa y contadores).
+ * Conserva configuración del usuario (apiKey, aiPermission, uiTheme, minuteLimit, interests, onboardingDone).
+ */
+export async function clearUsageData() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['profile', 'vocabulary', 'sessions', 'settings'], 'readwrite');
+    tx.objectStore('profile').clear();
+    tx.objectStore('vocabulary').clear();
+    tx.objectStore('sessions').clear();
+    const settings = tx.objectStore('settings');
+    settings.put({ key: 'activeSession', value: null });
+    settings.put({ key: 'voiceMs', value: 0 });
+    settings.put({ key: 'searches', value: 0 });
+    settings.delete('starter_vocab_seeded_v37');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('TX_ABORTED'));
+  });
+}
+
 /* ──────────────────────────────────────────────
    Migración desde localStorage (primera apertura)
    ────────────────────────────────────────────── */
